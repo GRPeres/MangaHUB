@@ -177,11 +177,11 @@ else
 @if (scheduleOpen && canManage)
 {
     <div class="mh-modal-backdrop">
-        <section class="mh-modal mh-issue-detail-modal" role="dialog" aria-modal="true" aria-labelledby="proposal-title">
-            <MudStack Spacing="3">
+        <section class="mh-modal mh-issue-detail-modal mh-proposal-modal" role="dialog" aria-modal="true" aria-labelledby="proposal-title">
+            <MudStack Spacing="3" Class="mh-proposal-layout">
                 <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween">
                     <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="1">
-                        <MudText id="proposal-title" Typo="Typo.h6">AI proposals</MudText>
+                        <MudText id="proposal-title" Typo="Typo.h6">AI proposals (@(proposalSchedule?.Drafts.Count ?? 0))</MudText>
                         <MudTooltip Text="@ChatGptStatusLabel">
                             <span role="img" aria-label="@ChatGptStatusLabel" class="@(chatGptStatus?.LastVerifiedAt is not null ? "mh-proposal-status verified" : "mh-proposal-status")"></span>
                         </MudTooltip>
@@ -195,6 +195,7 @@ else
                         <MudIconButton Icon="@Icons.Material.Filled.Close" Disabled="@batchRunning" OnClick="() => scheduleOpen = false" aria-label="Close AI proposals" />
                     </MudStack>
                 </MudStack>
+                <MudStack Spacing="3" Class="mh-proposal-scroll">
                 <section aria-label="Current drafts">
                     <MudStack Spacing="2">
                         <MudText Typo="Typo.subtitle1">Current drafts</MudText>
@@ -339,6 +340,7 @@ else
                         }
                     </MudExpansionPanel>
                 </MudExpansionPanels>
+                </MudStack>
             </MudStack>
         </section>
     </div>

@@ -308,9 +308,8 @@
     private Guid? chapterJumpEntryId;
     private ReaderChapterJump? chapterJump;
     [SupplyParameterFromQuery(Name = "readEntryId")] public Guid? NotificationEntryId { get; set; }
-    [SupplyParameterFromQuery(Name = "chapter")] public string? NotificationChapter { get; set; }
-    [SupplyParameterFromQuery(Name = "language")] public string? NotificationLanguage { get; set; }
     [SupplyParameterFromQuery(Name = "notificationId")] public Guid? NotificationId { get; set; }
+    private (Guid EntryId, Guid? NotificationId)? handledNotification;
     private string PreparingStage => readerPreparation?.Stage ?? "Waiting to prepare the chapter";
     private MangaEntryResponse? editingEntry;
 
@@ -346,15 +345,7 @@
         {
             await Load(refreshOfflineSnapshot: true);
             await InvokeAsync(StateHasChanged);
-            if (NotificationEntryId is not null && !string.IsNullOrWhiteSpace(NotificationChapter))
-            {
-                if (NotificationId is not null)
-                {
-                    await Notifications.MarkReadAsync(NotificationId.Value);
-                    Refreshes.Notify(AppRefreshScope.Notifications | AppRefreshScope.Analytics);
-                }
-                await Read(NotificationEntryId.Value, NotificationLanguage, allowLanguageFallback: true, allowChapterJump: true, requestedChapter: NotificationChapter);
-            }
+            await ResumeFromNotificationAsync();
         }
         catch
         {
@@ -526,14 +517,34 @@
             return;
         }
 
-        if (string.Equals(activeSection, requestedSection, StringComparison.Ordinal))
+        if (!string.Equals(activeSection, requestedSection, StringComparison.Ordinal))
         {
+            activeSection = requestedSection;
+            mobileSectionsExpanded = !IsPrimarySection(activeSection);
+            await Load();
+        }
+
+        if (!isInitialLoading) await ResumeFromNotificationAsync();
+    }
+
+    private async Task ResumeFromNotificationAsync()
+    {
+        if (NotificationEntryId is not { } entryId)
+        {
+            handledNotification = null;
             return;
         }
 
-        activeSection = requestedSection;
-        mobileSectionsExpanded = !IsPrimarySection(activeSection);
-        await Load();
+        var target = (entryId, NotificationId);
+        if (handledNotification == target) return;
+        handledNotification = target;
+        if (NotificationId is { } notificationId)
+        {
+            await Notifications.MarkReadAsync(notificationId);
+            Refreshes.Notify(AppRefreshScope.Notifications | AppRefreshScope.Analytics);
+        }
+
+        await Read(entryId);
     }
 
     private async Task SaveOfflineSnapshotAsync()

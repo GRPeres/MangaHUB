@@ -21,6 +21,26 @@
 .mh-issue-row-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: .3rem; }
 .mh-issue-chapter { color: var(--mud-palette-text-primary); font-weight: 800; }
 .mh-issue-detail-modal { max-width: 760px; }
+
+@media (max-width: 600px) {
+    .mh-proposal-modal {
+        height: calc(100dvh - 1.5rem);
+        max-height: calc(100dvh - 1.5rem);
+        overflow: hidden;
+    }
+
+    .mh-proposal-modal ::deep .mh-proposal-layout {
+        height: 100%;
+        min-height: 0;
+    }
+
+    .mh-proposal-modal ::deep .mh-proposal-scroll {
+        flex: 1 1 auto;
+        min-height: 0;
+        overflow-y: auto;
+        overscroll-behavior-y: contain;
+    }
+}
 .mh-identity-options { border: 0; display: grid; gap: .5rem; min-width: 0; padding: 0; }
 .mh-identity-options legend { font-weight: 600; margin-bottom: .5rem; }
 .mh-identity-option { align-items: start; border: 1px solid var(--mud-palette-divider); border-radius: 6px; cursor: pointer; display: flex; gap: .75rem; padding: .75rem; }

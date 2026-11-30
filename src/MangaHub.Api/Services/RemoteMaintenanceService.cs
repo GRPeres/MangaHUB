@@ -462,6 +462,8 @@ public sealed class RemoteMaintenanceService(
                 var cachedLanguages = await db.MangaDexLanguageLatestChapters
                     .Where(latest => latest.MangaEntryId == entry.Id)
                     .ToDictionaryAsync(latest => latest.Language, StringComparer.OrdinalIgnoreCase, cancellationToken);
+                var previousLatest = cachedLanguages.ToDictionary(pair => pair.Key, pair => pair.Value.LatestChapter,
+                    StringComparer.OrdinalIgnoreCase);
                 var releasedLanguages = new List<(string Language, decimal Chapter)>();
                 foreach (var (language, latestMetadata) in latestChapters)
                 {
@@ -494,7 +496,7 @@ public sealed class RemoteMaintenanceService(
                     db.MangaDexLanguageLatestChapters.Remove(stale);
                 }
 
-                await CreateReleaseNotificationsAsync(db, entry, releasedLanguages, cancellationToken);
+                await CreateReleaseNotificationsAsync(db, entry, releasedLanguages, previousLatest, cancellationToken);
 
                 if (latestChapter is not null)
                 {
@@ -828,6 +830,7 @@ public sealed class RemoteMaintenanceService(
         MangaHubDbContext db,
         MangaEntry entry,
         IReadOnlyList<(string Language, decimal Chapter)> releases,
+        IReadOnlyDictionary<string, decimal> previousLatest,
         CancellationToken cancellationToken)
     {
         foreach (var (language, chapter) in releases)
@@ -837,18 +840,13 @@ public sealed class RemoteMaintenanceService(
                 join user in db.Users on shelf.UserId equals user.Id
                 where shelf.MangaEntryId == entry.Id
                     && (shelf.ReadingStatus == "reading" || shelf.ReadingStatus == "paused")
-                select new { shelf.UserId, shelf.CurrentChapter, user.PreferredLanguage })
+                select new { shelf.UserId, shelf.CurrentChapter, shelf.IsRead, shelf.ExternalReaderLatestChapter, user.PreferredLanguage })
                 .ToListAsync(cancellationToken);
 
             foreach (var recipient in recipients)
             {
-                if (!LanguagePreferences.Contains(LanguagePreferences.Parse(recipient.PreferredLanguage), language))
-                {
-                    continue;
-                }
-
-                var currentChapter = ParseChapterNumber(recipient.CurrentChapter);
-                if (currentChapter is null || chapter <= currentChapter.Value)
+                if (!ShouldNotifyAboutRelease(recipient.CurrentChapter, recipient.IsRead, recipient.ExternalReaderLatestChapter,
+                    recipient.PreferredLanguage, language, chapter, previousLatest))
                 {
                     continue;
                 }
@@ -880,6 +878,19 @@ public sealed class RemoteMaintenanceService(
         }
     }
 
+    public static bool ShouldNotifyAboutRelease(string currentChapter, bool isRead, string externalLatestChapter,
+        string preferredLanguages, string releaseLanguage, decimal releaseChapter,
+        IReadOnlyDictionary<string, decimal> previousLatest)
+    {
+        var languages = LanguagePreferences.Parse(preferredLanguages);
+        var current = ParseChapterNumber(currentChapter);
+        if (!isRead || current is null || releaseChapter <= current || !LanguagePreferences.Contains(languages, releaseLanguage))
+            return false;
+
+        return !previousLatest.Any(pair => LanguagePreferences.Contains(languages, pair.Key) && pair.Value > current)
+            && !(ParseChapterNumber(externalLatestChapter) > current);
+    }
+
     private async Task SendPushAsync(MangaHubDbContext db, MangaNotification notification, CancellationToken cancellationToken)
     {
         var push = options.Value.WebPush;
@@ -889,7 +900,7 @@ public sealed class RemoteMaintenanceService(
         {
             title = notification.Title,
             body = notification.Body,
-            url = $"/library?readEntryId={notification.MangaEntryId}&chapter={notification.ChapterNumber:0.###}&language={Uri.EscapeDataString(notification.Language)}&notificationId={notification.Id}"
+            url = $"/library?readEntryId={notification.MangaEntryId}&notificationId={notification.Id}"
         });
         var client = new WebPushClient();
         foreach (var subscription in subscriptions)

@@ -484,7 +484,7 @@ public partial class MainLayout : IDisposable
         if (string.Equals(notification.Type, "new-chapter", StringComparison.OrdinalIgnoreCase)
             && notification.MangaEntryId != Guid.Empty)
         {
-            Navigation.NavigateTo($"library?readEntryId={notification.MangaEntryId}&chapter={notification.ChapterNumber:0.###}&language={Uri.EscapeDataString(notification.Language)}&notificationId={notification.Id}");
+            Navigation.NavigateTo($"library?readEntryId={notification.MangaEntryId}");
             return;
         }
 
