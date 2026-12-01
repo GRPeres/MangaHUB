@@ -8,12 +8,29 @@ namespace MangaHub.Web.API;
 
 public sealed class ApiHttpClient(HttpClient http, SessionTokenStore tokens)
 {
-    public async Task<TResponse?> GetAsync<TResponse>(string url)
+    public async Task ReadJsonLinesAsync<T>(string url, Action<T> onValue, CancellationToken cancellationToken)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
         await AddAuthorizationAsync(request);
         request.SetBrowserRequestCredentials(BrowserRequestCredentials.Include);
-        using var response = await http.SendAsync(request);
+        request.SetBrowserResponseStreamingEnabled(true);
+        using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+        response.EnsureSuccessStatusCode();
+        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
+        using var reader = new StreamReader(stream);
+        while (await reader.ReadLineAsync(cancellationToken) is { } line)
+        {
+            if (JsonSerializer.Deserialize<T>(line, JsonSerializerOptions.Web) is { } value)
+                onValue(value);
+        }
+    }
+
+    public async Task<TResponse?> GetAsync<TResponse>(string url, CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        await AddAuthorizationAsync(request);
+        request.SetBrowserRequestCredentials(BrowserRequestCredentials.Include);
+        using var response = await http.SendAsync(request, cancellationToken);
         return response.IsSuccessStatusCode ? await ReadJsonOrDefaultAsync<TResponse>(response) : default;
     }
 

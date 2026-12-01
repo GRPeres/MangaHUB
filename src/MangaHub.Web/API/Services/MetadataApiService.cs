@@ -2,10 +2,13 @@ namespace MangaHub.Web.API.Services;
 
 public sealed class MetadataApiService(ApiHttpClient api)
 {
-    public async Task<List<MetadataResult>> SearchAsync(string query, bool includeOpenLibrary = false)
+    public Task StreamSearchAsync(string query, Action<List<MetadataResult>> onResults, CancellationToken cancellationToken) =>
+        api.ReadJsonLinesAsync($"/api/metadata/search/stream?q={Uri.EscapeDataString(query)}", onResults, cancellationToken);
+
+    public async Task<List<MetadataResult>> SearchAsync(string query, bool includeOpenLibrary = false, CancellationToken cancellationToken = default)
     {
         var url = $"/api/metadata/search?q={Uri.EscapeDataString(query)}&includeOpenLibrary={includeOpenLibrary.ToString().ToLowerInvariant()}";
-        return await api.GetAsync<List<MetadataResult>>(url) ?? [];
+        return await api.GetAsync<List<MetadataResult>>(url, cancellationToken) ?? [];
     }
 
     public Task<MangaDexCatalogMatch?> FindMangaDexMatchAsync(string myAnimeListId, string title)

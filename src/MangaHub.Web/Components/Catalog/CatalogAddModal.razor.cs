@@ -47,6 +47,7 @@ public partial class CatalogAddModal
     private bool isSaving;
     private MangaEntryRequest? readerConfirmationRequest;
     private int metadataSearchVersion;
+    private CancellationTokenSource? metadataSearch;
     private int metadataSelectionVersion;
     private List<MetadataResult> metadataResults = [];
     private Guid? loadedEntryId;
@@ -76,29 +77,39 @@ public partial class CatalogAddModal
     private async Task SearchMetadata(string query)
     {
         var searchVersion = ++metadataSearchVersion;
+        metadataSearch?.Cancel();
         if (string.IsNullOrWhiteSpace(query))
         {
+            isSearchingMetadata = false;
             metadataResults = [];
             metadataSeverity = Severity.Info;
             metadataMessage = "Start typing a title to search metadata.";
             return;
         }
 
+        using var search = new CancellationTokenSource();
+        metadataSearch = search;
         isSearchingMetadata = true;
+        metadataResults = [];
         try
         {
-            var results = await MetadataApi.SearchAsync(query);
+            await MetadataApi.StreamSearchAsync(query, results =>
+            {
+                if (searchVersion != metadataSearchVersion || search.IsCancellationRequested) return;
+                metadataResults = results;
+                _ = InvokeAsync(StateHasChanged);
+            }, search.Token);
             if (searchVersion != metadataSearchVersion)
             {
                 return;
             }
 
-            metadataResults = results;
             metadataSeverity = metadataResults.Count == 0 ? Severity.Warning : Severity.Success;
             metadataMessage = metadataResults.Count == 0
                 ? "No metadata matches found."
                 : $"Found {metadataResults.Count} metadata matches.";
         }
+        catch (OperationCanceledException) when (search.IsCancellationRequested) { }
         catch
         {
             if (searchVersion != metadataSearchVersion)
@@ -106,12 +117,12 @@ public partial class CatalogAddModal
                 return;
             }
 
-            metadataResults = [];
             metadataSeverity = Severity.Error;
             metadataMessage = "Metadata search failed.";
         }
         finally
         {
+            if (ReferenceEquals(metadataSearch, search)) metadataSearch = null;
             if (searchVersion == metadataSearchVersion)
             {
                 isSearchingMetadata = false;
@@ -121,6 +132,7 @@ public partial class CatalogAddModal
 
     private async Task ApplyMetadata(MetadataResult item)
     {
+        metadataSearch?.Cancel();
         var selectionVersion = metadataSelectionVersion + 1;
         await ApplyMetadataAndMatchAsync(item);
         if (selectionVersion != metadataSelectionVersion) return;

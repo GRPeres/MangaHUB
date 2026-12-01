@@ -11,6 +11,23 @@ public sealed class MetadataController(MetadataService metadata) : ControllerBas
     public async Task<IActionResult> Search([FromQuery] string q, [FromQuery] bool includeOpenLibrary, CancellationToken cancellationToken) =>
         Ok(await metadata.SearchAsync(q, includeOpenLibrary, cancellationToken));
 
+    [HttpGet("search/stream")]
+    public async Task SearchStream([FromQuery] string q, CancellationToken cancellationToken)
+    {
+        Response.ContentType = "application/x-ndjson";
+        Response.Headers.CacheControl = "no-store, no-transform";
+        Response.Headers["X-Accel-Buffering"] = "no";
+        var final = await metadata.SearchAsync(q, false, cancellationToken, Publish);
+        await Publish(final);
+
+        async Task Publish(List<MangaHub.Core.Dto.MetadataResult> results)
+        {
+            await Response.WriteAsync(System.Text.Json.JsonSerializer.Serialize(results,
+                System.Text.Json.JsonSerializerOptions.Web) + "\n", cancellationToken);
+            await Response.Body.FlushAsync(cancellationToken);
+        }
+    }
+
     [HttpGet("mangadex-match")]
     public async Task<IActionResult> FindMangaDexMatch([FromQuery] string malId, [FromQuery] string title, CancellationToken cancellationToken)
     {

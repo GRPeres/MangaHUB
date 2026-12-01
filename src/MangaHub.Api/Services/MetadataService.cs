@@ -13,7 +13,8 @@ public sealed class MetadataService(
     MangaDexCatalogMatchService mangaDexMatches,
     MangaUpdatesCatalogMatchService mangaUpdatesMatches)
 {
-    public async Task<List<MetadataResult>> SearchAsync(string query, bool includeOpenLibrary, CancellationToken cancellationToken)
+    public async Task<List<MetadataResult>> SearchAsync(string query, bool includeOpenLibrary, CancellationToken cancellationToken,
+        Func<List<MetadataResult>, Task>? publish = null)
     {
         if (string.IsNullOrWhiteSpace(query))
         {
@@ -30,12 +31,41 @@ public sealed class MetadataService(
                 item.FirstPublishYear, item.Category, item.Description, "", "", null, null, item.Key, "", item.AlternateTitles ?? []))
             .ToList(), cancellationToken);
 
-        var results = (await Task.WhenAll(mal, dex, updates, library)).SelectMany(items => items.Take(12)).ToList();
-        return CombineLinkedResults(results)
+        var pending = new List<Task<List<MetadataResult>>> { mal, dex, updates, library };
+        var results = new List<MetadataResult>();
+        while (pending.Count > 0)
+        {
+            var completed = await Task.WhenAny(pending);
+            pending.Remove(completed);
+            var items = await completed;
+            results.AddRange(items.Take(12));
+            if (publish is not null && items.Count > 0)
+                await publish(RankResults(query, results));
+        }
+        var alias = results.Where(item => item.Source is "myanimelist" or "mangaupdates")
+            .Where(item => TitleScore(query, item.Title) >= 75 && NormalizeTitle(query) != NormalizeTitle(item.Title))
+            .OrderByDescending(item => TitleScore(query, item.Title))
+            .ThenBy(item => SourcePriority(item.Source))
+            .FirstOrDefault();
+        if (!budget.IsCancellationRequested && alias is not null
+            && !results.Any(item => item.Source == "mangadex" && MatchesTitle(item, alias.Title)))
+        {
+            using var retry = CancellationTokenSource.CreateLinkedTokenSource(budget.Token);
+            retry.CancelAfter(TimeSpan.FromMilliseconds(1200));
+            var seen = results.Where(item => item.Source == "mangadex").Select(item => item.SourceId).ToHashSet();
+            var extra = await SearchProviderAsync(() => SearchMangaDexAsync(alias.Title, retry.Token), cancellationToken);
+            results.AddRange(extra.Where(item => MatchesTitle(item, alias.Title) && seen.Add(item.SourceId)).Take(3));
+        }
+
+        return RankResults(query, results);
+    }
+
+    private static List<MetadataResult> RankResults(string query, List<MetadataResult> results) =>
+        CombineLinkedResults(results)
             .OrderByDescending(item => new[] { item.Title }.Concat(item.AlternateTitles ?? []).Max(title => TitleScore(query, title)))
             .ThenBy(item => SourcePriority(item.Source))
+            .ThenBy(item => item.Title, StringComparer.OrdinalIgnoreCase)
             .Take(24).ToList();
-    }
 
     private static async Task<List<MetadataResult>> SearchProviderAsync(Func<Task<List<MetadataResult>>> search, CancellationToken token)
     {
@@ -142,8 +172,20 @@ public sealed class MetadataService(
         if (normalizedTitle == normalizedQuery) return 300;
         if (normalizedTitle.StartsWith(normalizedQuery, StringComparison.Ordinal)) return 200;
         if (normalizedTitle.Contains(normalizedQuery, StringComparison.Ordinal)) return 100;
+        var words = Words(query);
+        var index = 0;
+        foreach (var word in Words(title))
+            if (index < words.Length && word == words[index]) index++;
+        if (words.Length >= 3 && index == words.Length) return 75;
         return 0;
     }
+
+    private static string[] Words(string value) =>
+        new string(value.ToLowerInvariant().Select(ch => char.IsLetterOrDigit(ch) ? ch : ' ').ToArray())
+            .Split(' ', StringSplitOptions.RemoveEmptyEntries);
+
+    private static bool MatchesTitle(MetadataResult item, string title) =>
+        new[] { item.Title }.Concat(item.AlternateTitles ?? []).Any(candidate => TitleScore(title, candidate) == 300);
 
     public Task<MangaDexCatalogMatch?> FindMangaDexMatchAsync(string myAnimeListId, string title, CancellationToken cancellationToken) =>
         mangaDexMatches.FindAsync(myAnimeListId, title, cancellationToken);

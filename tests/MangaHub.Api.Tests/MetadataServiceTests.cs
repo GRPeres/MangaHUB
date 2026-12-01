@@ -8,6 +8,46 @@ namespace MangaHub.Api.Tests;
 public sealed class MetadataServiceTests
 {
     [Fact]
+    public async Task SearchAsync_PublishesFastResultsThenReranksWhenAnotherProviderFinishes()
+    {
+        var delayed = new TaskCompletionSource<IReadOnlyList<MangaSearchResult>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var first = new TaskCompletionSource<List<MetadataResult>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var service = CreateService(new FakeMyAnimeListClient([
+            new("myanimelist", "1", "Exact title sequel", "", "", null, "", "", "", "", null, null, "", "1")
+        ]), new FakeOpenLibraryClient([]), new FakeMangaDexSource { PendingSearch = delayed.Task }, new FakeMangaUpdatesClient());
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var search = service.SearchAsync("Exact title", false, timeout.Token, results =>
+        {
+            first.TrySetResult(results);
+            return Task.CompletedTask;
+        });
+
+        Assert.Equal("myanimelist", Assert.Single(await first.Task.WaitAsync(timeout.Token)).Source);
+        Assert.False(search.IsCompleted);
+        delayed.SetResult([new("dex", "Exact title", "", "", "", "mangadex")]);
+        Assert.Equal("mangadex", (await search)[0].Source);
+    }
+
+    [Fact]
+    public async Task SearchAsync_RetriesMangaDexUsingAFullTitleWithAnExtraWord()
+    {
+        const string fullTitle = "Dating a Team Magma Grunt";
+        var mangaDex = new FakeMangaDexSource
+        {
+            SearchByTitle = query => query == fullTitle
+                ? [new("dex", "Original title", "", "", "", "mangadex", [fullTitle])]
+                : []
+        };
+        var updates = new FakeMangaUpdatesClient();
+        updates.SearchResults.Add(new("mu", fullTitle, "Manga", null, []));
+        var service = CreateService(new FakeMyAnimeListClient([]), new FakeOpenLibraryClient([]), mangaDex, updates);
+
+        var results = await service.SearchAsync("Dating a magma grunt", false, CancellationToken.None);
+
+        Assert.Equal(["mangadex", "mangaupdates"], results.Select(item => item.Source));
+    }
+
+    [Fact]
     public async Task SearchAsync_PrefersMyAnimeListOnATieButKeepsUnlinkedEditionsSeparate()
     {
         var mangaDex = new FakeMangaDexSource();
