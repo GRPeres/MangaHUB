@@ -11,6 +11,66 @@ namespace MangaHub.Api.Tests;
 public sealed class MangaDexChapterCacheTests
 {
     [Fact]
+    public async Task DownloadsExposePagesBeforePublishingTheCbz()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"mangahub-cache-{Guid.NewGuid():N}");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var handler = new PausedImageHandler();
+        using var client = new HttpClient(handler);
+        var cache = new MangaDexChapterCache(new FakeHttpClientFactory(client),
+            Options.Create(new MangaHubOptions { MangaDexCachePath = root }));
+        var build = cache.EnsureCachedAsync("manga-id", "chapter-id",
+            [new(0, "https://uploads.mangadex.org/data/hash/001.jpg"),
+             new(1, "https://uploads.mangadex.org/data/hash/002.jpg")], timeout.Token);
+        try
+        {
+            await handler.SecondRequested.Task.WaitAsync(timeout.Token);
+            Assert.False(build.IsCompleted);
+            var first = await cache.ReadStagedPageAsync("manga-id", "chapter-id", 0, timeout.Token);
+            Assert.NotNull(first);
+            Assert.Equal(new byte[] { 1, 2, 3 }, first.Bytes);
+            var second = cache.ReadStagedPageAsync("manga-id", "chapter-id", 1, timeout.Token);
+            Assert.False(second.IsCompleted);
+            handler.Resume.TrySetResult();
+            await second;
+            var completed = await build;
+            Assert.False(cache.IsStaging("manga-id", "chapter-id", "original"));
+            using var archive = ZipFile.OpenRead(Path.Combine(root, completed.RelativePath));
+            Assert.Equal(2, archive.Entries.Count);
+            Assert.Equal(2, handler.RequestCount);
+        }
+        finally
+        {
+            handler.Resume.TrySetResult();
+            try { await build; }
+            finally { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); }
+        }
+    }
+
+    private sealed class PausedImageHandler : HttpMessageHandler
+    {
+        public TaskCompletionSource SecondRequested { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Resume { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public int RequestCount { get; private set; }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (++RequestCount == 2)
+            {
+                SecondRequested.TrySetResult();
+                await Resume.Task.WaitAsync(cancellationToken);
+            }
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new ByteArrayContent([1, 2, 3])
+                {
+                    Headers = { ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("image/jpeg") }
+                }
+            };
+        }
+    }
+
+    [Fact]
     public async Task EnsureCachedAsync_DownloadsOnceThenReusesTheLocalCbz()
     {
         var cacheRoot = Path.Combine(Path.GetTempPath(), $"mangahub-cache-{Guid.NewGuid():N}");

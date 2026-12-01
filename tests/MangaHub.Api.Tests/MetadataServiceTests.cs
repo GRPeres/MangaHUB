@@ -8,7 +8,7 @@ namespace MangaHub.Api.Tests;
 public sealed class MetadataServiceTests
 {
     [Fact]
-    public async Task SearchAsync_PrefersMyAnimeListAndDedupesOpenLibraryTitles()
+    public async Task SearchAsync_PrefersMyAnimeListOnATieButKeepsUnlinkedEditionsSeparate()
     {
         var mangaDex = new FakeMangaDexSource();
         var mangaUpdates = new FakeMangaUpdatesClient();
@@ -25,8 +25,31 @@ public sealed class MetadataServiceTests
 
         var results = await service.SearchAsync("berserk", includeOpenLibrary: true, CancellationToken.None);
 
-        Assert.Equal(["myanimelist", "openlibrary"], results.Select(x => x.Source));
-        Assert.Equal(["Berserk", "Berserk Deluxe"], results.Select(x => x.Title));
+        Assert.Equal(["myanimelist", "openlibrary", "openlibrary"], results.Select(x => x.Source));
+        Assert.Equal(["Berserk", "Berserk", "Berserk Deluxe"], results.Select(x => x.Title));
+    }
+
+    [Fact]
+    public async Task SearchAsync_RanksExactAlternateTitleAndCombinesExplicitLinks()
+    {
+        var dex = new FakeMangaDexSource();
+        dex.SearchResults.Add(new("dex", "Original title", "MangaDex summary", "", "ongoing", "mangadex",
+            ["Exact title"], "2", "mu"));
+        var updates = new FakeMangaUpdatesClient();
+        updates.SearchResults.Add(new("mu", "Original title", "Manga", 2020, []));
+        var service = CreateService(new FakeMyAnimeListClient([
+            new("myanimelist", "1", "Exact title sequel", "", "", null, "", "", "", "", null, null, "", "1"),
+            new("myanimelist", "2", "Original title", "Author", "", null, "", "", "", "", null, null, "", "2")
+        ]), new FakeOpenLibraryClient([]), dex, updates);
+
+        var results = await service.SearchAsync("Exact title", false, CancellationToken.None);
+        Assert.Equal(2, results.Count);
+        Assert.Equal("2", results[0].SourceId);
+        Assert.Equal("dex", results[0].MangaDexId);
+        Assert.Equal("mu", results[0].MangaUpdatesId);
+        Assert.Equal("MangaDex summary", results[0].Description);
+        Assert.Equal(2020, results[0].FirstPublishYear);
+        Assert.Equal(["myanimelist", "mangadex", "mangaupdates"], results[0].LinkedSources ?? []);
     }
 
     [Fact]

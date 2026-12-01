@@ -606,6 +606,8 @@ public sealed class RemoteMaintenanceService(
                     }
 
                     var chapter = chapterGroup.First();
+                    if (chapterGroup.Any(item => cache.IsStaging(cached.ExternalId, item.SourceId, item.ImageQuality)))
+                        continue;
                     // Cache creation and background prefetching are not reader activity. Only an
                     // explicit reader access earns the temporary archival grace period.
                     var lastAccessedAt = chapterGroup.Select(item => item.LastReaderOpenedAt).Max();

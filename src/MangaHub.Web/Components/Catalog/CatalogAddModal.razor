@@ -52,7 +52,7 @@
                                                         }
                                                         <MudStack Spacing="0" Class="flex-grow-1 overflow-hidden">
                                                             <MudText Typo="Typo.body2" Class="text-truncate">@item.Title</MudText>
-                                                            <MudText Typo="Typo.caption" Color="Color.Secondary" Class="text-truncate">@item.Authors @(!string.IsNullOrWhiteSpace(item.Source) ? $"- {item.Source}" : "")</MudText>
+                                                            <MudText Typo="Typo.caption" Color="Color.Secondary" Class="text-truncate">@item.Authors @string.Join(" · ", item.LinkedSources ?? [item.Source])</MudText>
                                                             @if (GetAlternateTitles(item).Count > 0)
                                                             {
                                                                 <MudText Typo="Typo.caption" Color="Color.Primary" Class="mh-suggestion-alternate-titles" title="@string.Join(" · ", GetAlternateTitles(item))">Also known as: @string.Join(" · ", GetAlternateTitles(item).Take(2))</MudText>
@@ -62,17 +62,6 @@
                                                 </MudButton>
                                             }
 
-                                            @if (!hasSearchedOpenLibrary)
-                                            {
-                                                <MudButton Variant="Variant.Text"
-                                                           Color="Color.Secondary"
-                                                           StartIcon="@Icons.Material.Filled.Add"
-                                                           FullWidth="true"
-                                                           Disabled="@isSearchingMetadata"
-                                                           OnClick="SearchOpenLibrarySuggestions">
-                                                    Search OpenLibrary too
-                                                </MudButton>
-                                            }
                                         }
                                         else if (!isSearchingMetadata)
                                         {
@@ -116,8 +105,8 @@
                     <MudItem xs="12" md="6">
                         <MudTextField T="string"
                                       @bind-Value="mangaDexId"
-                                      Label="MangaDex ID"
-                                      HelperText="Enter an ID to fill available MangaDex metadata."
+                                      Label="MangaDex URL or ID"
+                                      HelperText="Paste a MangaDex title link or UUID to fill available metadata."
                                       Variant="Variant.Outlined"
                                       Disabled="@(isMatchingMangaDex || isLoadingMangaDexMetadata)"
                                       OnBlur="LoadMangaDexMetadata" />

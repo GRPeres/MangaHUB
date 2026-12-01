@@ -814,7 +814,7 @@
 
             readerPreparation = preparation;
             await InvokeAsync(StateHasChanged);
-            if (preparation.IsComplete)
+            if (preparation.IsComplete || preparation.Launch is not null)
             {
                 return preparation;
             }

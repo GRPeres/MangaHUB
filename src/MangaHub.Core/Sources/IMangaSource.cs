@@ -16,7 +16,9 @@ public sealed record MangaSearchResult(
     string CoverUrl,
     string Status,
     string Source,
-    List<string>? AlternateTitles = null);
+    List<string>? AlternateTitles = null,
+    string MyAnimeListId = "",
+    string MangaUpdatesId = "");
 
 public sealed record MangaSourceSeries(
     string Id,

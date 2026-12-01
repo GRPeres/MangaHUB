@@ -207,6 +207,7 @@
     private ReaderChapterJump? chapterJump;
     private string PreparingStage => readerPreparation?.Stage ?? "Waiting to prepare the chapter";
     private string readerMessage = "";
+    private string? chapterTransitionPreview;
     private readonly string usageSessionId = Guid.NewGuid().ToString("N");
     private readonly DateTimeOffset usageSessionStartedAt = DateTimeOffset.UtcNow;
     private string NextLabel => page < PageCount - 1 ? "Next" : EntryId is null ? "Next" : "Next chapter";
@@ -237,8 +238,9 @@
             loadedChapterId = ChapterId;
             page = Math.Clamp(InitialPage ?? 0, 0, Math.Max(PageCount - 1, 0));
             scrollToInitialPage = IsVerticalReader && page > 0;
-            isPageLoading = false;
-            loadingPreviewUrl = null;
+            loadingPreviewUrl = chapterTransitionPreview;
+            chapterTransitionPreview = null;
+            isPageLoading = loadingPreviewUrl is not null;
             readerMessage = "";
             isPreparingChapter = false;
             readerPreparation = null;
@@ -457,6 +459,8 @@
                 return;
             }
 
+            if (!IsVerticalReader)
+                chapterTransitionPreview = ReadApi.GetPageUrl(ChapterId, page, pageImageVersion);
             Navigation.NavigateTo(next
                 ? completedPreparation.Launch.ReaderUrl
                 : OpenAtLastPage(completedPreparation.Launch));
@@ -547,7 +551,7 @@
 
             readerPreparation = preparation;
             await InvokeAsync(StateHasChanged);
-            if (preparation.IsComplete)
+            if (preparation.IsComplete || preparation.Launch is not null)
             {
                 return preparation;
             }

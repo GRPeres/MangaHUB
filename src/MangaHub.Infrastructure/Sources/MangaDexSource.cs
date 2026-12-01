@@ -34,7 +34,9 @@ public sealed class MangaDexSource(HttpClient httpClient, IOptions<MangaHubOptio
             var alternateTitles = attributes.TryGetProperty("altTitles", out var alternatives)
                 ? ReadAlternateTitles(alternatives, title)
                 : [];
-            results.Add(new MangaSearchResult(id, title, description, ReadCoverUrl(item, id), status, Name, alternateTitles));
+            var hasLinks = attributes.TryGetProperty("links", out var links) && links.ValueKind == JsonValueKind.Object;
+            results.Add(new MangaSearchResult(id, title, description, ReadCoverUrl(item, id), status, Name, alternateTitles,
+                hasLinks ? ReadString(links, "mal") : "", hasLinks ? ReadString(links, "mu") : ""));
         }
 
         return results;

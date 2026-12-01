@@ -41,7 +41,6 @@ public partial class CatalogAddModal
     private string metadataMessage = "";
     private Severity metadataSeverity = Severity.Info;
     private bool isSearchingMetadata;
-    private bool hasSearchedOpenLibrary;
     private bool isMatchingMangaDex;
     private bool isLoadingMangaDexMetadata;
     private bool isLoadingMangaUpdatesMetadata;
@@ -86,7 +85,6 @@ public partial class CatalogAddModal
         }
 
         isSearchingMetadata = true;
-        hasSearchedOpenLibrary = false;
         try
         {
             var results = await MetadataApi.SearchAsync(query);
@@ -96,7 +94,6 @@ public partial class CatalogAddModal
             }
 
             metadataResults = results;
-            hasSearchedOpenLibrary = results.Any(item => string.Equals(item.Source, "openlibrary", StringComparison.OrdinalIgnoreCase));
             metadataSeverity = metadataResults.Count == 0 ? Severity.Warning : Severity.Success;
             metadataMessage = metadataResults.Count == 0
                 ? "No metadata matches found."
@@ -124,6 +121,38 @@ public partial class CatalogAddModal
 
     private async Task ApplyMetadata(MetadataResult item)
     {
+        var selectionVersion = metadataSelectionVersion + 1;
+        await ApplyMetadataAndMatchAsync(item);
+        if (selectionVersion != metadataSelectionVersion) return;
+
+        var dexId = mangaDexId;
+        var updatesId = mangaUpdatesId;
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(dexId)
+                && (string.IsNullOrWhiteSpace(description) || string.IsNullOrWhiteSpace(category) || firstPublishYear is null))
+            {
+                var details = await MetadataApi.GetMangaDexMetadataAsync(dexId);
+                if (selectionVersion != metadataSelectionVersion) return;
+                if (details is not null && mangaDexId == dexId) FillBlankMetadata(details with { CoverUrl = "" });
+            }
+
+            if (!string.IsNullOrWhiteSpace(updatesId)
+                && (string.IsNullOrWhiteSpace(mediaType) || string.IsNullOrWhiteSpace(publishingStatus) || firstPublishYear is null))
+            {
+                var details = await MetadataApi.GetMangaUpdatesMetadataAsync(updatesId);
+                if (selectionVersion != metadataSelectionVersion) return;
+                if (details is not null && mangaUpdatesId == updatesId) FillBlankMetadata(details);
+            }
+        }
+        catch (HttpRequestException)
+        {
+            // The selected metadata remains usable if optional enrichment fails.
+        }
+    }
+
+    private async Task ApplyMetadataAndMatchAsync(MetadataResult item)
+    {
         var selectionVersion = ++metadataSelectionVersion;
         title = item.Title;
         authors = item.Authors;
@@ -140,8 +169,8 @@ public partial class CatalogAddModal
         volumeCount = item.VolumeCount;
         // A selected suggestion represents a different catalog candidate. Do not retain
         // source IDs from the previous candidate while its follow-up lookups complete.
-        mangaDexId = string.Equals(item.Source, "mangadex", StringComparison.OrdinalIgnoreCase) ? item.SourceId : "";
-        mangaUpdatesId = string.Equals(item.Source, "mangaupdates", StringComparison.OrdinalIgnoreCase) ? item.SourceId : "";
+        mangaDexId = FirstNonEmpty(item.MangaDexId, item.Source == "mangadex" ? item.SourceId : "");
+        mangaUpdatesId = FirstNonEmpty(item.MangaUpdatesId, item.Source == "mangaupdates" ? item.SourceId : "");
         metadataResults = [];
         metadataMessage = "";
         if (string.IsNullOrWhiteSpace(mangaUpdatesId))
@@ -419,12 +448,29 @@ public partial class CatalogAddModal
 
     private async Task LoadMangaDexMetadata(FocusEventArgs _)
     {
-        var requestedId = mangaDexId.Trim();
-        if (string.IsNullOrWhiteSpace(requestedId) || isLoadingMangaDexMetadata)
+        var input = mangaDexId.Trim();
+        if (string.IsNullOrWhiteSpace(input) || isLoadingMangaDexMetadata)
         {
             return;
         }
 
+        if (!Guid.TryParse(input, out var id))
+        {
+            if (!Uri.TryCreate(input, UriKind.Absolute, out var url)
+                || url.Scheme is not ("https" or "http")
+                || url.Host is not ("mangadex.org" or "www.mangadex.org")
+                || url.Segments.Length < 3
+                || url.Segments[1] != "title/"
+                || !Guid.TryParse(url.Segments[2].TrimEnd('/'), out id))
+            {
+                messageSeverity = Severity.Warning;
+                message = "Enter a MangaDex title URL or UUID.";
+                return;
+            }
+        }
+
+        var requestedId = id.ToString();
+        mangaDexId = requestedId;
         isLoadingMangaDexMetadata = true;
         messageSeverity = Severity.Info;
         message = "Loading metadata from MangaDex...";
@@ -539,44 +585,6 @@ public partial class CatalogAddModal
     private static string FirstNonEmpty(string currentValue, string sourceValue) =>
         string.IsNullOrWhiteSpace(currentValue) ? sourceValue.Trim() : currentValue;
 
-    private async Task SearchOpenLibrarySuggestions()
-    {
-        var query = title.Trim();
-        if (string.IsNullOrWhiteSpace(query) || isSearchingMetadata || hasSearchedOpenLibrary)
-        {
-            return;
-        }
-
-        var searchVersion = ++metadataSearchVersion;
-        isSearchingMetadata = true;
-        try
-        {
-            var results = await MetadataApi.SearchAsync(query, includeOpenLibrary: true);
-            if (searchVersion != metadataSearchVersion)
-            {
-                return;
-            }
-
-            metadataResults = results;
-            hasSearchedOpenLibrary = true;
-            metadataMessage = results.Count == 0 ? "No metadata suggestions found." : "";
-        }
-        catch (Exception ex)
-        {
-            if (searchVersion == metadataSearchVersion)
-            {
-                metadataResults = [];
-                metadataMessage = $"Metadata search failed: {ex.Message}";
-            }
-        }
-        finally
-        {
-            if (searchVersion == metadataSearchVersion)
-            {
-                isSearchingMetadata = false;
-            }
-        }
-    }
 
     private static List<string> GetAlternateTitles(MetadataResult item) => (item.AlternateTitles ?? [])
         .Where(title => !string.IsNullOrWhiteSpace(title) && !string.Equals(title, item.Title, StringComparison.OrdinalIgnoreCase))

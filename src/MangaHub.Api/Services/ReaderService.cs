@@ -66,7 +66,8 @@ public sealed class ReaderService(
         IProgress<ReaderPreparationProgress>? progress = null,
         bool updateReadingProgress = true,
         string? requestedChapter = null,
-        string imageQuality = "original")
+        string imageQuality = "original",
+        Action<ReaderLaunchResponse>? onPlayable = null)
     {
         var shelfEntry = await shelf.GetWithMangaAsync(userId, entryId, cancellationToken);
         if (shelfEntry?.MangaEntry is null)
@@ -89,9 +90,9 @@ public sealed class ReaderService(
         var preferredLanguage = preferredLanguages[0];
 
         var cachedSeries = await series.GetBySourceAndExternalIdAsync(MangaDexCacheSource, mangaDexId, cancellationToken);
-        var isNewCachedSeries = cachedSeries is null;
         MangaChapter? cachedChapter = null;
         MangaSourceChapter? sourceChapter = null;
+        Task<MangaDexCachedChapter>? pendingArchive = null;
 
         if (afterCachedChapterId is not null || beforeCachedChapterId is not null)
         {
@@ -229,7 +230,8 @@ public sealed class ReaderService(
         }
 
         var recoveringArchivedChapter = false;
-        if (cachedChapter is not null && !HasReadableCachedArchive(cachedChapter, mangaDexId))
+        if (cachedChapter is not null && !HasReadableCachedArchive(cachedChapter, mangaDexId)
+            && !mangaDexCache.IsStaging(mangaDexId, cachedChapter.SourceId, quality))
         {
             progress?.Report(new ReaderPreparationProgress("Restoring the archived local chapter", 12));
             if (await mangaDexCache.RestoreArchivedAsync(mangaDexId, cachedChapter.SourceId, cancellationToken, quality))
@@ -361,15 +363,27 @@ public sealed class ReaderService(
             {
                 progress?.Report(new ReaderPreparationProgress("Loading the MangaDex page list", 20));
                 var pages = await mangaDex.GetPagesAsync(selectedSourceChapter.Id, cancellationToken, quality);
-                cachedArchive = await mangaDexCache.EnsureCachedAsync(mangaDexId, selectedSourceChapter.Id, pages, cancellationToken, progress, quality);
+                var build = mangaDexCache.EnsureCachedAsync(mangaDexId, selectedSourceChapter.Id, pages, cancellationToken, progress, quality);
+                if (onPlayable is not null && !build.IsCompleted
+                    && mangaDexCache.OwnsStaging(mangaDexId, selectedSourceChapter.Id, quality, progress)
+                    && await mangaDexCache.ReadStagedPageAsync(mangaDexId, selectedSourceChapter.Id, 0, cancellationToken, quality) is not null)
+                {
+                    pendingArchive = build;
+                    cachedArchive = new MangaDexCachedChapter("", pages.Count, "", false);
+                }
+                else
+                {
+                    cachedArchive = await build;
+                    cachedSeries = await series.GetBySourceAndExternalIdAsync(MangaDexCacheSource, mangaDexId, cancellationToken) ?? cachedSeries;
+                }
             }
             if (recoveringArchivedChapter)
             {
                 await RecordArchiveRecoveryAsync(mangaDexId, selectedSourceChapter.Id, "redownloaded", cancellationToken);
             }
-            cachedSeries ??= CreateCachedSeries(entry, mangaDexId);
-            if (isNewCachedSeries)
+            if (cachedSeries is null)
             {
+                cachedSeries = CreateCachedSeries(entry, mangaDexId);
                 series.AddSeries(cachedSeries);
             }
 
@@ -452,10 +466,18 @@ public sealed class ReaderService(
 
         progress?.Report(new ReaderPreparationProgress(
             shouldAdvanceReadingProgress ? "Opening the local reader" : "The chapter is ready", 100));
-        return new ReaderLaunchResponse(
+        var launch = new ReaderLaunchResponse(
             $"/reader/{cachedChapter.Id}/{cachedChapter.PageCount}?entryId={entry.Id}&chapter={Uri.EscapeDataString(cachedChapter.ChapterNumber)}&source=mangadex&language={Uri.EscapeDataString(resolvedLanguage)}&quality={quality}{ReaderModeQuery(entry)}",
             cachedChapter.ChapterNumber,
             cachedChapter.PageCount);
+        onPlayable?.Invoke(launch);
+        if (pendingArchive is not null)
+        {
+            var completedArchive = await pendingArchive;
+            cachedChapter.FileHash = completedArchive.FileHash;
+            await series.SaveChangesAsync(cancellationToken);
+        }
+        return launch;
     }
 
     public async Task<MangaDexLanguagesResponse?> GetMangaDexLanguagesAsync(Guid userId, Guid entryId, CancellationToken cancellationToken)
@@ -483,7 +505,8 @@ public sealed class ReaderService(
         string language,
         string imageQuality,
         CancellationToken cancellationToken,
-        IProgress<ReaderPreparationProgress>? progress = null) =>
+        IProgress<ReaderPreparationProgress>? progress = null,
+        Action<ReaderLaunchResponse>? onPlayable = null) =>
         await PrepareMangaDexChapterAsync(
             userId,
             entryId,
@@ -496,7 +519,8 @@ public sealed class ReaderService(
             progress,
             updateReadingProgress: false,
             requestedChapter: null,
-            imageQuality: imageQuality);
+            imageQuality: imageQuality,
+            onPlayable: onPlayable);
 
     public Task PrefetchNextMangaDexChapterAsync(Guid userId, Guid entryId, Guid afterCachedChapterId, CancellationToken cancellationToken) =>
         PrefetchNextMangaDexChapterAsync(userId, entryId, afterCachedChapterId, "en", "original", cancellationToken);
@@ -542,8 +566,9 @@ public sealed class ReaderService(
             return null;
         }
 
-        var relativePath = string.Equals(chapter.Series.Source, MangaDexCacheSource, StringComparison.Ordinal)
-            ? Path.Combine("mangadex", chapter.Series.ExternalId, $"{chapter.SourceId}.cbz")
+        var isMangaDex = string.Equals(chapter.Series.Source, MangaDexCacheSource, StringComparison.Ordinal);
+        var relativePath = isMangaDex
+            ? Path.Combine("mangadex", chapter.ImageQuality == "data-saver" ? "data-saver" : "", chapter.Series.ExternalId, $"{chapter.SourceId}.cbz")
             : chapter.SourceId;
         var archivePath = Path.GetFullPath(Path.Combine(root, relativePath));
         if (!archivePath.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
@@ -551,7 +576,20 @@ public sealed class ReaderService(
             return null;
         }
 
-        return await archives.ReadPageAsync(archivePath, pageIndex, cancellationToken);
+        if (!isMangaDex) return await archives.ReadPageAsync(archivePath, pageIndex, cancellationToken);
+
+        try
+        {
+            return await archives.ReadPageAsync(archivePath, pageIndex, cancellationToken);
+        }
+        catch (IOException ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            var staged = await mangaDexCache.ReadStagedPageAsync(chapter.Series.ExternalId,
+                chapter.SourceId, pageIndex, cancellationToken, chapter.ImageQuality);
+            if (staged is not null) return staged;
+            // Publication may have completed while the request was waiting.
+            return File.Exists(archivePath) ? await archives.ReadPageAsync(archivePath, pageIndex, cancellationToken) : null;
+        }
     }
 
     private async Task<MangaSourceChapter?> FindNextMangaDexChapterAfterNumberAsync(string mangaDexId, string currentChapterNumber, string language, CancellationToken cancellationToken)

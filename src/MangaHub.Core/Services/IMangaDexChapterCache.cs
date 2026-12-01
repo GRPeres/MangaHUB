@@ -4,6 +4,15 @@ namespace MangaHub.Core.Services;
 
 public interface IMangaDexChapterCache
 {
+    bool IsStaging(string mangaDexId, string chapterId, string imageQuality) => false;
+
+    bool OwnsStaging(string mangaDexId, string chapterId, string imageQuality,
+        IProgress<ReaderPreparationProgress>? progress) => false;
+
+    Task<ArchivePage?> ReadStagedPageAsync(string mangaDexId, string chapterId, int index,
+        CancellationToken cancellationToken, string imageQuality = "original") =>
+        Task.FromResult<ArchivePage?>(null);
+
     Task<MangaDexCachedChapter> EnsureCachedAsync(
         string mangaDexId,
         string chapterId,

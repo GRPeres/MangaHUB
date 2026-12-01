@@ -15,4 +15,7 @@ public sealed record MetadataResult(
     int? VolumeCount,
     string OpenLibraryKey,
     string MyAnimeListId,
-    List<string>? AlternateTitles = null);
+    List<string>? AlternateTitles = null,
+    string MangaDexId = "",
+    string MangaUpdatesId = "",
+    string[]? LinkedSources = null);

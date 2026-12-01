@@ -91,7 +91,8 @@ public sealed class ReaderPreparationService(
                     language,
                     imageQuality,
                     CancellationToken.None,
-                    progress);
+                    progress,
+                    _ => prefetch.MarkPlayable());
             }
             catch (Exception ex)
             {
@@ -118,7 +119,7 @@ public sealed class ReaderPreparationService(
         string imageQuality,
         ReaderPrefetchOperation prefetch)
     {
-        while (!prefetch.Completion.IsCompleted)
+        while (!prefetch.Playable.IsCompleted)
         {
             var progress = prefetch.Progress;
             Update(jobId, status => status with
@@ -128,10 +129,10 @@ public sealed class ReaderPreparationService(
                 CompletedPages = progress.CompletedPages,
                 TotalPages = progress.TotalPages
             });
-            await Task.WhenAny(prefetch.Completion, Task.Delay(200));
+            await Task.WhenAny(prefetch.Playable, Task.Delay(200));
         }
 
-        await prefetch.Completion;
+        await prefetch.Playable;
         Update(jobId, status => status with
         {
             Stage = "Finalizing the prefetched chapter",
@@ -190,7 +191,8 @@ public sealed class ReaderPreparationService(
                 CancellationToken.None,
                 progress,
                 requestedChapter: requestedChapter,
-                imageQuality: imageQuality);
+                imageQuality: imageQuality,
+                onPlayable: playable => Update(jobId, status => status with { Launch = playable }));
 
             if (launch is null)
             {
@@ -337,11 +339,12 @@ public sealed class ReaderPreparationService(
         private ReaderPreparationProgress progress = new("Waiting to prepare the next chapter", 0);
         private readonly TaskCompletionSource completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        public Task Completion => completion.Task;
+        public Task Playable => completion.Task;
         public ReaderPreparationProgress Progress => Volatile.Read(ref progress);
 
         public void Report(ReaderPreparationProgress value) => Volatile.Write(ref progress, value);
-        public void Complete() => completion.TrySetResult();
+        public void MarkPlayable() => completion.TrySetResult();
+        public void Complete() => MarkPlayable();
     }
 
     private static ReaderPrefetchKey CreatePrefetchKey(Guid userId, Guid entryId, Guid chapterId, string language, string imageQuality) =>

@@ -13,6 +13,37 @@ public sealed class MangaDexChapterCache : IMangaDexChapterCache
     private readonly IHttpClientFactory httpClientFactory;
     private readonly IOptions<MangaHubOptions> options;
     private static readonly ConcurrentDictionary<string, SemaphoreSlim> DownloadLocks = new(StringComparer.Ordinal);
+    private static readonly ConcurrentDictionary<string, StagedDownload> StagedDownloads = new(StringComparer.Ordinal);
+
+    public bool IsStaging(string mangaDexId, string chapterId, string imageQuality) =>
+        StagedDownloads.ContainsKey(GetArchivePath(mangaDexId, chapterId, imageQuality).ArchivePath);
+
+    public bool OwnsStaging(string mangaDexId, string chapterId, string imageQuality,
+        IProgress<ReaderPreparationProgress>? progress) =>
+        progress is not null
+        && StagedDownloads.TryGetValue(GetArchivePath(mangaDexId, chapterId, imageQuality).ArchivePath, out var download)
+        && ReferenceEquals(download.Progress, progress);
+
+    public async Task<ArchivePage?> ReadStagedPageAsync(string mangaDexId, string chapterId, int index,
+        CancellationToken cancellationToken, string imageQuality = "original")
+    {
+        var (_, path) = GetArchivePath(mangaDexId, chapterId, imageQuality);
+        if (!StagedDownloads.TryGetValue(path, out var download) || index < 0 || index >= download.Pages.Length)
+            return null;
+
+        var page = await download.Pages[index].Task.WaitAsync(cancellationToken);
+        if (page is null) return null;
+        try
+        {
+            return new ArchivePage(page.Value.Name, page.Value.ContentType,
+                await File.ReadAllBytesAsync(Path.Combine(download.DirectoryPath, page.Value.Name), cancellationToken));
+        }
+        catch (IOException)
+        {
+            // The archive may have been published while this request was waiting.
+            return null;
+        }
+    }
 
     public MangaDexChapterCache(IHttpClientFactory httpClientFactory, IOptions<MangaHubOptions> options)
     {
@@ -58,6 +89,9 @@ public sealed class MangaDexChapterCache : IMangaDexChapterCache
             }
 
             var temporaryPath = $"{activePath}.{Guid.NewGuid():N}.tmp";
+            var staged = new StagedDownload(pages.Count, progress);
+            Directory.CreateDirectory(staged.DirectoryPath);
+            StagedDownloads[activePath] = staged;
             try
             {
                 await using (var output = new FileStream(temporaryPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
@@ -78,17 +112,14 @@ public sealed class MangaDexChapterCache : IMangaDexChapterCache
                             throw new InvalidOperationException("MangaDex returned an unsafe page URL.");
                         }
 
-                        using var response = await httpClientFactory.CreateClient("mangadex-pages").GetAsync(page.Url, cancellationToken);
-                        response.EnsureSuccessStatusCode();
-                        var contentType = response.Content.Headers.ContentType?.MediaType;
-                        if (!IsImageContentType(contentType))
-                        {
-                            throw new InvalidOperationException("MangaDex returned a non-image chapter page.");
-                        }
+                        var (name, contentType) = await DownloadStagedPageAsync(page, staged.DirectoryPath, index, cancellationToken);
+                        var stagedPath = Path.Combine(staged.DirectoryPath, name);
+                        staged.Pages[index].TrySetResult((name, contentType));
 
-                        var entry = archive.CreateEntry($"{page.Index + 1:D4}{ExtensionFor(contentType!)}", CompressionLevel.Fastest);
+                        var entry = archive.CreateEntry(name, CompressionLevel.Fastest);
                         await using var entryStream = entry.Open();
-                        await response.Content.CopyToAsync(entryStream, cancellationToken);
+                        await using var pageStream = File.OpenRead(stagedPath);
+                        await pageStream.CopyToAsync(entryStream, cancellationToken);
                         progress?.Report(new ReaderPreparationProgress(
                             $"Downloaded page {index + 1} of {orderedPages.Count}",
                             25 + (int)Math.Round((index + 1) * 65d / orderedPages.Count),
@@ -108,6 +139,14 @@ public sealed class MangaDexChapterCache : IMangaDexChapterCache
                 }
                 throw;
             }
+            finally
+            {
+                foreach (var page in staged.Pages) page.TrySetResult(null);
+                StagedDownloads.TryRemove(KeyValuePair.Create(activePath, staged));
+                try { Directory.Delete(staged.DirectoryPath, recursive: true); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
 
             var cached = await ReadCachedArchiveAsync(activePath, relativePath, cancellationToken);
             progress?.Report(new ReaderPreparationProgress("Local chapter is ready", 100, cached.PageCount, cached.PageCount));
@@ -117,6 +156,42 @@ public sealed class MangaDexChapterCache : IMangaDexChapterCache
         {
             downloadLock.Release();
         }
+    }
+
+    private async Task<(string Name, string ContentType)> DownloadStagedPageAsync(
+        MangaPage page, string directory, int index, CancellationToken token)
+    {
+        var client = httpClientFactory.CreateClient("mangadex-pages");
+        for (var attempt = 0; ; attempt++)
+        {
+            try
+            {
+                using var response = await client.GetAsync(page.Url, token);
+                response.EnsureSuccessStatusCode();
+                var contentType = response.Content.Headers.ContentType?.MediaType;
+                if (!IsImageContentType(contentType))
+                    throw new InvalidOperationException("MangaDex returned a non-image chapter page.");
+
+                var name = $"{index + 1:D6}{ExtensionFor(contentType!)}";
+                await using var file = File.Create(Path.Combine(directory, name));
+                await response.Content.CopyToAsync(file, token);
+                return (name, contentType!);
+            }
+            catch (HttpRequestException ex) when (attempt == 0
+                && (ex.StatusCode is null || (int)ex.StatusCode >= 500))
+            {
+                await Task.Delay(300, token);
+            }
+        }
+    }
+
+    private sealed class StagedDownload(int count, IProgress<ReaderPreparationProgress>? progress)
+    {
+        public IProgress<ReaderPreparationProgress>? Progress { get; } = progress;
+        public string DirectoryPath { get; } = Path.Combine(Path.GetTempPath(), $"mangahub-pages-{Guid.NewGuid():N}");
+        public TaskCompletionSource<(string Name, string ContentType)?>[] Pages { get; } =
+            Enumerable.Range(0, count).Select(_ =>
+                new TaskCompletionSource<(string, string)?>(TaskCreationOptions.RunContinuationsAsynchronously)).ToArray();
     }
 
     public async Task DeleteAsync(string mangaDexId, string chapterId, CancellationToken cancellationToken, string imageQuality = "original")
