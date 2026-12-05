@@ -5,6 +5,24 @@ namespace MangaHub.Api.Tests;
 public sealed class IssueProposalActionsTests
 {
     [Theory]
+    [InlineData("https://publisher.example/cover.jpg", true, "replace_cover")]
+    [InlineData("https://publisher.example/cover.jpg", false, "leave")]
+    [InlineData("http://publisher.example/cover.jpg", true, "leave")]
+    [InlineData("https://127.0.0.1/cover.jpg", true, "leave")]
+    public void CoverProposalRequiresACitedSourceAndHttpsCandidate(string cover, bool cited, string expected)
+    {
+        const string sourceUrl = "https://publisher.example/manga";
+        var response = System.Text.Json.JsonSerializer.Serialize(new[]
+        {
+            new { number = 1, action = "replace_cover", reason = "Publisher cover", value = cover, sourceUrl }
+        });
+        if (cited) response += "\n\nResearch sources:\n" + sourceUrl;
+        var draft = IssueProposalActions.Create(Guid.NewGuid(), "key", Guid.NewGuid(), "snapshot", 1,
+            response, null, null, "cover-image");
+        Assert.Equal(expected, draft.Action);
+    }
+
+    [Theory]
     [InlineData("""{"output":[{"type":"web_search_call"}]}""", "no URL citations")]
     [InlineData("""{"output":[]}""", "no web search call")]
     public void UncitedResearchPreservesReasonButBlocksCitationRequiredAction(string providerOutput, string diagnostic)

@@ -68,14 +68,16 @@ public sealed class IssueProposalScheduleWorker(IServiceScopeFactory scopes, ICo
         try
         {
             var known = manual is null ? await db.ScheduledIssueProposals.Select(item => item.EvidenceKey).ToListAsync(token) : [];
+            var researchEnabled = manual?.WebResearch ?? settings.WebResearchEnabled;
             var query = db.AdminIssues.AsNoTracking().Where(issue => issue.Status == "open"
                 && issue.ReviewState == "action_required" && (issue.SnoozedUntil == null || issue.SnoozedUntil <= now)
-                && (issue.Kind == "mangadex-release-stalled" || issue.Kind == "mangadex-identity-mismatch" || issue.Kind == "mangadex-language-coverage"));
+                && (issue.Kind == "mangadex-release-stalled" || issue.Kind == "mangadex-identity-mismatch" || issue.Kind == "mangadex-language-coverage"
+                    || (issue.Kind == "cover-image" && researchEnabled)));
             if (manual is { IssueIds.Length: > 0 }) query = query.Where(issue => manual.IssueIds.Contains(issue.Id));
             var entries = await query.OrderBy(issue => issue.CreatedAt).ThenBy(issue => issue.Id).ToListAsync(token);
             var seen = known.ToHashSet();
-            var groups = entries.Select(issue => CreatePacket(issue, (manual?.WebResearch ?? settings.WebResearchEnabled)
-                    && issue.Kind is "mangadex-release-stalled" or "mangadex-language-coverage"))
+            var groups = entries.Select(issue => CreatePacket(issue, researchEnabled
+                    && issue.Kind is "mangadex-release-stalled" or "mangadex-language-coverage" or "cover-image"))
                 .Where(item => seen.Add(item.Key)).GroupBy(item => item.Research)
                 .SelectMany(group => group.Chunk(manual?.GroupSize ?? settings.GroupSize));
             foreach (var group in groups)

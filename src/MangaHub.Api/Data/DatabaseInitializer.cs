@@ -478,6 +478,14 @@ public sealed class DatabaseInitializer(MangaHubDbContext db)
             WHERE "CreatedByUserId" IS NULL AND "UserId" IS NOT NULL;
 
             CREATE INDEX IF NOT EXISTS "IX_manga_entries_OpenLibraryKey" ON manga_entries ("OpenLibraryKey");
+            INSERT INTO admin_issues ("Id", "Kind", "SubjectType", "SubjectId", "TitleSnapshot", "MetadataJson", "CreatedAt", "UpdatedAt")
+            SELECT gen_random_uuid(), 'cover-image', 'catalog-manga', m."Id", left(m."Title", 255),
+                   jsonb_build_object('coverUrl', m."CoverUrl"), now(), now()
+            FROM manga_entries m
+            WHERE btrim(coalesce(m."CoverUrl", '')) = ''
+              AND NOT EXISTS (SELECT 1 FROM admin_issues i
+                  WHERE i."Kind" = 'cover-image' AND i."SubjectType" = 'catalog-manga' AND i."SubjectId" = m."Id")
+            ON CONFLICT DO NOTHING;
             CREATE INDEX IF NOT EXISTS "IX_manga_entries_MyAnimeListId" ON manga_entries ("MyAnimeListId");
             CREATE INDEX IF NOT EXISTS "IX_manga_entries_Title" ON manga_entries ("Title");
             CREATE INDEX IF NOT EXISTS "IX_manga_entries_MangaDexLatestChapterObservedAt" ON manga_entries ("MangaDexLatestChapterObservedAt");

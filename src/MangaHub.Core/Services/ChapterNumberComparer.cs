@@ -25,6 +25,8 @@ public sealed class ChapterNumberComparer : IComparer<string>
     public static bool HasSameNumericParts(string? left, string? right) =>
         TryCompareNumericParts(left, right, out var comparison) && comparison == 0;
 
+    public static int? GetWholeChapterNumber(string? value) => ParseParts(value)?[0];
+
     public static bool TryCompareNumericParts(string? left, string? right, out int comparison)
     {
         var leftParts = ParseParts(left);

@@ -298,6 +298,21 @@ public sealed class AdminController(CurrentUserService currentUsers, AdminServic
             if (await issues.SnoozeAsync([issueId], draft.SnoozeDays.Value, cancellationToken) != 1)
                 return Conflict("The issue could not be snoozed.");
         }
+        else if (draft.Action == "replace_cover")
+        {
+            if (issue.Kind != "cover-image" || draft.ActionValue is not { } cover
+                || !IssueProposalActions.IsCoverCandidate(cover) || string.IsNullOrWhiteSpace(draft.SourceUrl))
+                return BadRequest("This draft has no cited cover candidate.");
+            var manga = await db.MangaEntries.SingleOrDefaultAsync(row => row.Id == issue.SubjectId, cancellationToken);
+            using var evidence = System.Text.Json.JsonDocument.Parse(issue.MetadataJson);
+            if (manga is null || !evidence.RootElement.TryGetProperty("coverUrl", out var oldCover)
+                || oldCover.ValueKind != System.Text.Json.JsonValueKind.String
+                || oldCover.GetString() != manga.CoverUrl)
+                return Conflict("The cover changed after this issue was opened.");
+            if (!await issues.ResolveCoverImageAsync(user.Id, issueId,
+                new(cover, "Admin approved a cited cover: " + draft.SourceUrl), cancellationToken))
+                return Conflict("The cover issue could not be resolved.");
+        }
         else if (draft.Action == "mark_hiatus")
         {
             if (issue.Kind != "mangadex-release-stalled" || string.IsNullOrWhiteSpace(draft.SourceUrl))

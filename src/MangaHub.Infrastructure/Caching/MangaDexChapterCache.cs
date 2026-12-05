@@ -13,6 +13,15 @@ public sealed class MangaDexChapterCache : IMangaDexChapterCache
     private readonly IHttpClientFactory httpClientFactory;
     private readonly IOptions<MangaHubOptions> options;
     private static readonly ConcurrentDictionary<string, SemaphoreSlim> DownloadLocks = new(StringComparer.Ordinal);
+
+    private bool CanAccessArchive => !options.Value.MangaDexArchiveRequireMarker
+        || File.Exists(Path.Combine(options.Value.MangaDexCachePath, "archive", ".mangahub-archive-volume"));
+
+    public void EnsureArchiveAvailable()
+    {
+        if (!CanAccessArchive)
+            throw new IOException("The MangaDex archive disk is unavailable (archive volume marker missing). Restore the HDD mount before retrying. Active cache was not archived.");
+    }
     private static readonly ConcurrentDictionary<string, StagedDownload> StagedDownloads = new(StringComparer.Ordinal);
 
     public bool IsStaging(string mangaDexId, string chapterId, string imageQuality) =>
@@ -76,10 +85,9 @@ public sealed class MangaDexChapterCache : IMangaDexChapterCache
                 progress?.Report(new ReaderPreparationProgress("Using the cached local chapter", 100));
                 return await ReadCachedArchiveAsync(activePath, relativePath, cancellationToken);
             }
-            if (File.Exists(archivedPath))
+            if (TryRestoreArchive(archivedPath, activePath))
             {
                 progress?.Report(new ReaderPreparationProgress("Restoring the archived local chapter", 12));
-                File.Move(archivedPath, activePath);
                 progress?.Report(new ReaderPreparationProgress("Using the restored local chapter", 100));
                 return await ReadCachedArchiveAsync(activePath, relativePath, cancellationToken);
             }
@@ -207,10 +215,7 @@ public sealed class MangaDexChapterCache : IMangaDexChapterCache
             {
                 File.Delete(activePath);
             }
-            if (File.Exists(archivePath))
-            {
-                File.Delete(archivePath);
-            }
+            RemoveArchivedDuplicate(archivePath);
         }
         finally
         {
@@ -233,8 +238,9 @@ public sealed class MangaDexChapterCache : IMangaDexChapterCache
             }
 
             EnsureSyncthingActiveCacheIgnoreRule();
+            EnsureArchiveAvailable();
             Directory.CreateDirectory(Path.GetDirectoryName(archivePath)!);
-            File.Move(activePath, archivePath, overwrite: true);
+            TransferArchive(activePath, archivePath, overwrite: true);
             return true;
         }
         finally
@@ -248,7 +254,7 @@ public sealed class MangaDexChapterCache : IMangaDexChapterCache
         var (_, originalPath) = GetArchivePath(mangaDexId, chapterId, "original");
         var (relativePath, dataSaverPath) = GetArchivePath(mangaDexId, chapterId, "data-saver");
         var archivedOriginalPath = GetArchivedPath(mangaDexId, chapterId, "original");
-        var sourcePath = File.Exists(originalPath) ? originalPath : archivedOriginalPath;
+        var sourcePath = File.Exists(originalPath) || !CanAccessArchive ? originalPath : archivedOriginalPath;
         if (!File.Exists(sourcePath))
         {
             throw new FileNotFoundException("The original chapter is not available for local Data Saver conversion.", originalPath);
@@ -334,14 +340,7 @@ public sealed class MangaDexChapterCache : IMangaDexChapterCache
                 RemoveArchivedDuplicate(archivePath);
                 return true;
             }
-            if (!File.Exists(archivePath))
-            {
-                return false;
-            }
-
-            Directory.CreateDirectory(Path.GetDirectoryName(activePath)!);
-            File.Move(archivePath, activePath);
-            return true;
+            return TryRestoreArchive(archivePath, activePath);
         }
         finally
         {
@@ -445,12 +444,48 @@ public sealed class MangaDexChapterCache : IMangaDexChapterCache
         return segment;
     }
 
-    private static void RemoveArchivedDuplicate(string archivedPath)
+    private bool TryRestoreArchive(string archivePath, string activePath)
     {
-        if (File.Exists(archivedPath))
+        if (!CanAccessArchive || !File.Exists(archivePath)) return false;
+        try
         {
-            File.Delete(archivedPath);
+            Directory.CreateDirectory(Path.GetDirectoryName(activePath)!);
+            TransferArchive(archivePath, activePath, overwrite: false);
+            return true;
         }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return File.Exists(activePath);
+        }
+    }
+
+    private static void TransferArchive(string source, string destination, bool overwrite)
+    {
+        // The archive can live on another filesystem: publish only after its copy is complete.
+        var temporary = $"{destination}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            using (var input = File.OpenRead(source))
+            using (var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                input.CopyTo(output);
+            File.Move(temporary, destination, overwrite);
+            File.Delete(source);
+        }
+        finally
+        {
+            try { File.Delete(temporary); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
+    }
+
+    private void RemoveArchivedDuplicate(string archivedPath)
+    {
+        if (!CanAccessArchive) return;
+        try
+        {
+            if (File.Exists(archivedPath)) File.Delete(archivedPath);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 
     private static string NormalizeQuality(string? imageQuality) =>

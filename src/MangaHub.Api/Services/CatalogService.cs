@@ -63,6 +63,15 @@ public sealed class CatalogService(
                 LocalSeriesId = entry.LocalSeriesId
             };
 
+            if (string.IsNullOrWhiteSpace(manga.CoverUrl))
+                issues.Add(new AdminIssue
+                {
+                    Kind = AdminIssueTypes.CoverImage,
+                    SubjectType = AdminIssueTypes.CatalogManga,
+                    SubjectId = manga.Id,
+                    TitleSnapshot = manga.Title,
+                    MetadataJson = JsonSerializer.Serialize(new { coverUrl = manga.CoverUrl })
+                });
             await catalog.AddAsync(manga, cancellationToken);
             await identityEnrichment.QueueAsync(currentUserId, cancellationToken);
             if (usage is not null) await usage.TrackAsync(currentUserId, UsageEventTypes.CatalogCreated, manga.Id, cancellationToken);

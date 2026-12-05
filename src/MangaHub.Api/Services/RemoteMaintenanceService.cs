@@ -565,6 +565,7 @@ public sealed class RemoteMaintenanceService(
             var db = scope.ServiceProvider.GetRequiredService<MangaHubDbContext>();
             var cache = scope.ServiceProvider.GetRequiredService<IMangaDexChapterCache>();
             var mangaDex = scope.ServiceProvider.GetRequiredService<MangaSourceRegistry>().Get("mangadex");
+            cache.EnsureArchiveAvailable();
             var activeProgress = await db.UserMangaEntries
                 .Where(shelf => shelf.ReadingStatus == "reading"
                     && shelf.MangaEntry!.MangaDexId != "")
@@ -725,13 +726,14 @@ public sealed class RemoteMaintenanceService(
         catch (Exception ex)
         {
             logger.LogWarning(ex, "MangaDex cache retention could not finish; it will retry at the next maintenance run.");
-            return false;
+            throw;
         }
     }
 
     private async Task RunArchiveIntegrityCheckAsync(CancellationToken cancellationToken)
     {
         using var scope = scopeFactory.CreateScope();
+        scope.ServiceProvider.GetRequiredService<IMangaDexChapterCache>().EnsureArchiveAvailable();
         var db = scope.ServiceProvider.GetRequiredService<MangaHubDbContext>();
         var sampleSize = Math.Clamp(options.Value.MangaDexArchiveIntegritySampleSize, 1, 50);
         var chapters = await db.Chapters

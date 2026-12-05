@@ -248,6 +248,13 @@ else
                         else if (AdditionalDraftAction(draft) is { } actionLabel)
                         {
                             <MudText Typo="Typo.body2"><strong>@actionLabel</strong></MudText>
+                            @if (draft.Action == "replace_cover" && Uri.TryCreate(draft.ActionValue, UriKind.Absolute, out var imageUrl)
+                                && imageUrl.Scheme == "https")
+                            {
+                                <img class="mh-proposed-cover" src="@imageUrl.AbsoluteUri" alt="Proposed catalog cover"
+                                     loading="lazy" decoding="async" referrerpolicy="no-referrer" />
+                                <a href="@imageUrl.AbsoluteUri" target="_blank" rel="noopener noreferrer">Open proposed cover image</a>
+                            }
                             @if (Uri.TryCreate(draft.SourceUrl, UriKind.Absolute, out var evidenceSource) && evidenceSource.Scheme is "https" or "http")
                             {
                                 <a href="@evidenceSource.AbsoluteUri" target="_blank" rel="noopener noreferrer">Review cited evidence</a>
@@ -311,7 +318,7 @@ else
                         {
                             <MudStack Spacing="2">
                     <MudSwitch T="bool" @bind-Value="scheduleEnabled" Label="Enable automatic proposals" />
-                                <MudSwitch T="bool" @bind-Value="scheduleWebResearchEnabled" Label="Web research for release and language gaps" />
+                                <MudSwitch T="bool" @bind-Value="scheduleWebResearchEnabled" Label="Web research for releases, language gaps, and covers" />
                                 <MudStack Row="true" Wrap="Wrap.Wrap" AlignItems="AlignItems.Center" Spacing="2">
                                     <MudNumericField T="int" Label="Time between batches" @bind-Value="scheduleBatchAmount"
                                                      Min="@(scheduleBatchUnit == 1 ? 5 : 1)" Max="@(43200 / scheduleBatchUnit)" />
@@ -385,7 +392,7 @@ else
                         }
                     </MudAlert>
                 }
-                @if (canManage && IsOpen && (IsReleaseStallIssue || IsMangaDexIdentityMismatchIssue))
+                @if (canManage && IsOpen && (IsReleaseStallIssue || IsMangaDexIdentityMismatchIssue || IsCoverImageIssue))
                 {
                     <MudButton Disabled="@batchRunning" OnClick="SuggestRepairAsync">Draft repair suggestion</MudButton>
                 }
@@ -771,6 +778,7 @@ else
     }
     private static string? AdditionalDraftAction(AdminApiService.ScheduledDraft draft) => draft.Action switch
     {
+        "replace_cover" => "Replace the catalog cover.",
         "refresh_chapters" => "Refresh this title's MangaDex chapters and recheck coverage.",
         "clear_hiatus" => "Clear the hiatus override and resume normal status sync.",
         "mark_complete" => "Set publication status to Completed without changing shelf progress.",
@@ -803,7 +811,7 @@ else
     private string? proposalRequestError;
     private IEnumerable<AdminIssueListItemResponse> ProposalCandidates => items.Where(item =>
         checkedIssues.Contains(item.Id) && item.Status == "open"
-        && item.Kind is "mangadex-release-stalled" or "mangadex-identity-mismatch" or "mangadex-language-coverage");
+        && item.Kind is "mangadex-release-stalled" or "mangadex-identity-mismatch" or "mangadex-language-coverage" or "cover-image");
 
     private Task RunProposalBatchAsync() => SubmitProposalBatchAsync(checkedIssues.ToArray(), manualWebResearch);
 
@@ -839,7 +847,7 @@ else
         if (!canManage || selected is not { } issue) return;
         CloseIssue();
         await OpenProposalScheduleAsync();
-        await SubmitProposalBatchAsync([issue.Id], proposalSchedule?.WebResearchEnabled == true);
+        await SubmitProposalBatchAsync([issue.Id], issue.Kind == "cover-image" || proposalSchedule?.WebResearchEnabled == true);
     }
     private IssueHealthResponse? health;
     private static string NextIssueAction(AdminIssueListItemResponse item) => item.Status != "open" ? "View issue history" : item.Kind switch

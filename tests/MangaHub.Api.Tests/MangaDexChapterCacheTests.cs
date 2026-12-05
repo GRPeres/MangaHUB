@@ -11,6 +11,34 @@ namespace MangaHub.Api.Tests;
 public sealed class MangaDexChapterCacheTests
 {
     [Fact]
+    public async Task MissingArchiveMarkerBlocksArchivalButNotChapterDownloads()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"mangahub-cache-{Guid.NewGuid():N}");
+        var handler = new ImageHandler();
+        using var client = new HttpClient(handler);
+        var cache = new MangaDexChapterCache(new FakeHttpClientFactory(client),
+            Options.Create(new MangaHubOptions { MangaDexCachePath = root, MangaDexArchiveRequireMarker = true }));
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(root, "archive"));
+            var cached = await cache.EnsureCachedAsync("manga-id", "chapter-id",
+                [new(0, "https://uploads.mangadex.org/data/hash/001.jpg")], CancellationToken.None);
+            await Assert.ThrowsAsync<IOException>(() => cache.ArchiveAsync("manga-id", "chapter-id", CancellationToken.None));
+            Assert.True(File.Exists(Path.Combine(root, cached.RelativePath)));
+            Assert.False(await cache.RestoreArchivedAsync("manga-id", "uncached-chapter", CancellationToken.None));
+
+            await File.WriteAllTextAsync(Path.Combine(root, "archive", ".mangahub-archive-volume"), "");
+            Assert.True(await cache.ArchiveAsync("manga-id", "chapter-id", CancellationToken.None));
+            Assert.True(await cache.RestoreArchivedAsync("manga-id", "chapter-id", CancellationToken.None));
+            Assert.Equal(1, handler.RequestCount);
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task DownloadsExposePagesBeforePublishingTheCbz()
     {
         var root = Path.Combine(Path.GetTempPath(), $"mangahub-cache-{Guid.NewGuid():N}");

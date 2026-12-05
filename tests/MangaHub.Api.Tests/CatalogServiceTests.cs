@@ -29,7 +29,10 @@ public sealed class CatalogServiceTests
         Assert.Empty(await db.AdminIssues.ToListAsync());
 
         await service.CreateAsync(user, request, CancellationToken.None);
-        Assert.Single(await db.MangaEntries.ToListAsync());
+        var manga = Assert.Single(await db.MangaEntries.ToListAsync());
+        var issue = Assert.Single(await db.AdminIssues.ToListAsync());
+        Assert.Equal(AdminIssueTypes.CoverImage, issue.Kind);
+        Assert.Equal(manga.Id, issue.SubjectId);
     }
 
     [Theory]

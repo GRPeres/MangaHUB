@@ -42,6 +42,7 @@ public sealed class MangaHubOptions
     public int ReadNotificationRetentionDays { get; set; } = 7;
     public int NotificationCleanupIntervalHours { get; set; } = 24;
     public string MangaDexCachePath { get; set; } = "/mangadex-cache";
+    public bool MangaDexArchiveRequireMarker { get; set; }
     public bool MangaUpdatesEnabled { get; set; } = true;
     public int MangaUpdatesReleasePollMinutes { get; set; } = 60;
     public int MangaUpdatesSyncIntervalHours { get; set; } = 12;

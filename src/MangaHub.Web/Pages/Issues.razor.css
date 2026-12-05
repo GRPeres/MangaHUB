@@ -22,6 +22,14 @@
 .mh-issue-chapter { color: var(--mud-palette-text-primary); font-weight: 800; }
 .mh-issue-detail-modal { max-width: 760px; }
 
+.mh-proposed-cover {
+    display: block;
+    width: min(100%, 10rem);
+    aspect-ratio: 2 / 3;
+    object-fit: contain;
+    border-radius: 6px;
+}
+
 @media (max-width: 600px) {
     .mh-proposal-modal {
         height: calc(100dvh - 1.5rem);

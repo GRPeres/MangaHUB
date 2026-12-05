@@ -32,6 +32,24 @@ public sealed class UsageTrackingService(UsageRepository usage)
     public Task TrackAsync(Guid userId, string eventType, Guid? mangaEntryId, CancellationToken cancellationToken) =>
         TrackAsync(userId, eventType, mangaEntryId, null, "", "", null, cancellationToken);
 
+    public async Task TrackExternalChaptersAsync(Guid userId, Guid mangaEntryId, int previous, int current, CancellationToken token)
+    {
+        // Bound work for malformed or accidental progress values.
+        if ((long)current - previous is <= 0 or > 10_000 || !await usage.IsEnabledAsync(userId, token)) return;
+        var prefix = $"external-whole-chapter:{mangaEntryId}:";
+        var recorded = (await usage.Events.AsNoTracking()
+            .Where(item => item.UserId == userId && item.MangaEntryId == mangaEntryId && item.IdempotencyKey.StartsWith(prefix))
+            .Select(item => item.IdempotencyKey).ToListAsync(token)).ToHashSet(StringComparer.Ordinal);
+        foreach (var chapter in Enumerable.Range(previous + 1, current - previous))
+        {
+            var key = prefix + chapter.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            if (recorded.Contains(key)) continue;
+            usage.Add(new UsageEvent { UserId = userId, MangaEntryId = mangaEntryId,
+                EventType = UsageEventTypes.ChapterCompleted, IdempotencyKey = key });
+        }
+        await usage.SaveChangesAsync(token);
+    }
+
     public async Task TrackClientAsync(Guid userId, UsageTelemetryRequest request, CancellationToken cancellationToken)
     {
         var eventType = request.EventType.Trim().ToLowerInvariant();

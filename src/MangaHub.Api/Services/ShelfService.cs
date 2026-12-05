@@ -93,6 +93,9 @@ public sealed class ShelfService(
         }
 
         var chapterChanged = !string.Equals(entry.CurrentChapter, currentChapter, StringComparison.Ordinal);
+        var previousWholeChapter = string.IsNullOrWhiteSpace(entry.CurrentChapter)
+            ? 0 : ChapterNumberComparer.GetWholeChapterNumber(entry.CurrentChapter);
+        var currentWholeChapter = ChapterNumberComparer.GetWholeChapterNumber(currentChapter);
         entry.CurrentChapter = currentChapter;
         if (chapterChanged) entry.CurrentChapterLanguage = "";
         if (!string.IsNullOrWhiteSpace(request.LatestChapter))
@@ -109,6 +112,10 @@ public sealed class ShelfService(
         entry.ExternalReaderCheckPendingAt = null;
         entry.UpdatedAt = now;
         await shelf.SaveChangesAsync(cancellationToken);
+        if (usage is not null && previousWholeChapter is { } previous && currentWholeChapter is { } current)
+        {
+            await usage.TrackExternalChaptersAsync(userId, mangaEntryId, previous, current, cancellationToken);
+        }
         if (coverage is not null)
         {
             try { await coverage.RunAsync(mangaEntryId, cancellationToken); }

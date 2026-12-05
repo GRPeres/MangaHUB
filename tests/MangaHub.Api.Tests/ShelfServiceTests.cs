@@ -8,6 +8,25 @@ namespace MangaHub.Api.Tests;
 public sealed class ShelfServiceTests
 {
     [Fact]
+    public async Task ExternalCheckInCountsWholeChapterProgressWithoutInferringSubchapters()
+    {
+        await using var db = TestDb.Create();
+        var user = new MangaUser { Username = "reader", PasswordHash = "hash", UsageAnalyticsEnabled = true };
+        var manga = new MangaEntry { Title = "External" };
+        db.Users.Add(user);
+        db.MangaEntries.Add(manga);
+        db.UserMangaEntries.Add(new UserMangaEntry { UserId = user.Id, MangaEntryId = manga.Id, CurrentChapter = "20" });
+        await db.SaveChangesAsync();
+        var service = new ShelfService(new ShelfRepository(db), new CatalogRepository(db), new UserRepository(db),
+            new UsageTrackingService(new UsageRepository(db)));
+
+        foreach (var chapter in new[] { "25", "25.1", "20", "25.2" })
+            Assert.True(await service.UpdateExternalReaderProgressAsync(user.Id, manga.Id, new(chapter, "20"), CancellationToken.None));
+
+        Assert.Equal(5, db.UsageEvents.Count(item => item.EventType == MangaHub.Core.Services.UsageEventTypes.ChapterCompleted));
+    }
+
+    [Fact]
     public async Task ListAsync_SectionsKeepUpdatesSeparateFromDoneAndSummarizeCounts()
     {
         await using var db = TestDb.Create();

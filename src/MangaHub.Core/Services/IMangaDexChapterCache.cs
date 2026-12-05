@@ -4,6 +4,8 @@ namespace MangaHub.Core.Services;
 
 public interface IMangaDexChapterCache
 {
+    void EnsureArchiveAvailable() { }
+
     bool IsStaging(string mangaDexId, string chapterId, string imageQuality) => false;
 
     bool OwnsStaging(string mangaDexId, string chapterId, string imageQuality,
