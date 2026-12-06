@@ -148,7 +148,7 @@ else
                                                     @if (canManage && item.Status == "open" && DraftFor(item.Id) is { } proposal)
                                                     {
                                                         <MudText Typo="Typo.caption" Color="@(IsActionableDraft(proposal) ? Color.Success : Color.Secondary)">
-                                                            @(proposal.Stale ? "AI draft outdated" : IsActionableDraft(proposal) ? "AI fix ready" : "AI: no safe fix found")
+                                                            @(proposal.Stale ? "AI draft outdated" : IsActionableDraft(proposal) ? "AI fix ready" : proposal.Action == "candidate" ? "AI candidate for review" : "AI: no useful lead found")
                                                         </MudText>
                                                     }
                                                     @if (!string.IsNullOrWhiteSpace(item.Diagnosis))
@@ -339,13 +339,51 @@ else
                         {
                             <MudAlert Severity="Severity.Warning" Dense="true">The issue changed. This draft can no longer be applied.</MudAlert>
                         }
+                        else if (draft.Action == "candidate")
+                        {
+                            <MudAlert Severity="Severity.Info" Dense="true">Candidate for review. Use the issue's manual controls to make the change.</MudAlert>
+                        }
                         else if (draft.Action is null or "" or "leave")
                         {
                             <MudAlert Severity="Severity.Warning" Dense="true">
-                                No fix available in this draft. Leaving it unchanged marks the draft reviewed; it does not resolve the issue.
+                                No useful lead found. Leaving it unchanged marks the draft reviewed; it does not resolve the issue.
                             </MudAlert>
                         }
-                        @if (draft.Action == "repair_mangadex")
+                        @if (draft.Action == "candidate")
+                        {
+                            @if (draft.SnoozeDays is { } suggested)
+                            {
+                                <MudText Typo="Typo.body2">Suggested recheck: <strong>@suggested days</strong>.</MudText>
+                                @if (!draft.Stale)
+                                {
+                                    <MudMenu Label="Choose snooze duration" Disabled="@saving">
+                                        <MudMenuItem OnClick="() => SnoozeIssueAsync(7, draft.Id)">7 days</MudMenuItem>
+                                        <MudMenuItem OnClick="() => SnoozeIssueAsync(30, draft.Id)">30 days</MudMenuItem>
+                                        <MudMenuItem OnClick="() => SnoozeIssueAsync(90, draft.Id)">90 days</MudMenuItem>
+                                    </MudMenu>
+                                }
+                            }
+                            @if (IsCoverImageIssue && Uri.TryCreate(draft.ActionValue, UriKind.Absolute, out var candidateImage)
+                                && candidateImage.Scheme == "https")
+                            {
+                                <img class="mh-proposed-cover" src="@candidateImage.AbsoluteUri" alt="Unverified cover candidate"
+                                     loading="lazy" decoding="async" referrerpolicy="no-referrer" />
+                                <a href="@candidateImage.AbsoluteUri" target="_blank" rel="noopener noreferrer">Open candidate image</a>
+                                @if (!draft.Stale)
+                                {
+                                    <MudButton OnClick="() => replacementCoverUrl = candidateImage.AbsoluteUri">Use in cover field</MudButton>
+                                }
+                            }
+                            else if (draft.ActionValue is { } candidateValue)
+                            {
+                                <MudText Typo="Typo.body2" Style="overflow-wrap: anywhere">Candidate: <strong>@candidateValue</strong></MudText>
+                            }
+                            @if (Uri.TryCreate(draft.SourceUrl, UriKind.Absolute, out var candidateSource) && candidateSource.Scheme is "http" or "https")
+                            {
+                                <a href="@candidateSource.AbsoluteUri" target="_blank" rel="noopener noreferrer">Open proposed source</a>
+                            }
+                        }
+                        else if (draft.Action == "repair_mangadex")
                         {
                             <MudText Typo="Typo.body2">MangaDex ID: <strong>@(MangaDexIdentityMismatch?.LinkedMangaDexId ?? "Current link")</strong> → <strong>@draft.ReplacementId</strong>.</MudText>
                         }
@@ -373,7 +411,7 @@ else
                             }
                             @if (Uri.TryCreate(draft.SourceUrl, UriKind.Absolute, out var evidenceSource) && evidenceSource.Scheme is "https" or "http")
                             {
-                                <a href="@evidenceSource.AbsoluteUri" target="_blank" rel="noopener noreferrer">Review cited evidence</a>
+                                <a href="@evidenceSource.AbsoluteUri" target="_blank" rel="noopener noreferrer">Review proposed source</a>
                             }
                         }
                         <MudText Typo="Typo.body2" Style="white-space: pre-wrap; overflow-wrap: anywhere">@sections[0]</MudText>
@@ -1595,7 +1633,7 @@ else
             saving = false;
         }
     }
-    private async Task SnoozeIssueAsync(int days)
+    private async Task SnoozeIssueAsync(int days, Guid? draftId = null)
     {
         if (!canManage || saving || selected is not { Status: "open" } issue) return;
         saving = true;
@@ -1607,6 +1645,8 @@ else
                 return;
             }
             Messages.Info($"Issue snoozed for {days} days.");
+            if (draftId is { } id && await AdminApi.ReviewScheduledDraftAsync(id))
+                proposalSchedule?.Drafts.RemoveAll(draft => draft.Id == id);
             CloseIssue();
             await LoadAsync();
         }

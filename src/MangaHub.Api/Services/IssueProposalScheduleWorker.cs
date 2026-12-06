@@ -143,7 +143,8 @@ public sealed class IssueProposalScheduleWorker(IServiceScopeFactory scopes, ICo
                             for (var i = 0; i < retry.Count; i++)
                             {
                                 var replacement = Parse(group[retry[i]], i + 1, repaired);
-                                if (IssueProposalActions.IsActionable(replacement.Action))
+                                if (IssueProposalActions.IsActionable(replacement.Action)
+                                    || (replacement.Action == "candidate" && drafts[retry[i]].Action == "leave"))
                                     drafts[retry[i]] = replacement;
                             }
                         }

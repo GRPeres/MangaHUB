@@ -6,13 +6,6 @@ public static class IssueProposalResearch
 {
     internal const string SourcesSeparator = "\n\nResearch sources:\n";
     private const string NoCitations = "A web search was reported, but the provider returned no URL citations.";
-    internal static bool HasCitations(string? sources) => sources?.Split('\n').Any(line =>
-        Uri.TryCreate(line.Trim(), UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https") == true;
-
-    internal static string CitationFailure(string? sources) => HasCitations(sources)
-        ? "No action available: the proposed source was not verified against the returned web citations."
-        : sources == NoCitations ? NoCitations
-        : "No action available: the provider did not report a web search or return URL citations.";
     public const string Instructions = """
         Use the web search tool before answering each research issue. A URL recalled from memory or written
         only in the explanation is not a citation. Keep the final response a single JSON array with exactly

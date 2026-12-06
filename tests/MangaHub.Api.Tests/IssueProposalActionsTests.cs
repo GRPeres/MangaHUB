@@ -47,8 +47,8 @@ public sealed class IssueProposalActionsTests
     [InlineData("""[{"number":1,"action":"leave","reason":"Uncertain"}]""", "leave", false)]
     [InlineData("""[{"number":1,"reason":"Recheck"}]""", "leave", true)]
     [InlineData("""[{"number":1,"action":"snooze","reason":"Recheck"}]""", "leave", true)]
-    [InlineData("""[{"number":1,"action":"repair_mal","value":"12","reason":"ID"}]""", "leave", true)]
-    [InlineData("""[{"number":1,"action":"mark_hiatus","sourceUrl":"https://publisher.example/news","reason":"Hiatus"}]""", "leave", false)]
+    [InlineData("""[{"number":1,"action":"repair_mal","value":"12","reason":"ID"}]""", "candidate", true)]
+    [InlineData("""[{"number":1,"action":"mark_hiatus","sourceUrl":"https://publisher.example/news","reason":"Hiatus"}]""", "mark_hiatus", false)]
     public void RetriesMalformedActionsButNotDeliberateLeaveOrMissingEvidence(string response, string action, bool retry)
     {
         var malformed = false;
@@ -61,11 +61,11 @@ public sealed class IssueProposalActionsTests
     [Theory]
     [InlineData("https://publisher.example/cover.jpg", "", "replace_cover")]
     [InlineData("https://publisher.example/cover.jpg", "?utm_source=openai", "replace_cover")]
-    [InlineData("https://publisher.example/cover.jpg", "?edition=2", "leave")]
-    [InlineData("https://publisher.example/cover.jpg", null, "leave")]
-    [InlineData("http://publisher.example/cover.jpg", "", "leave")]
-    [InlineData("https://127.0.0.1/cover.jpg", "", "leave")]
-    public void CoverProposalRequiresACitedSourceAndHttpsCandidate(string cover, string? citationQuery, string expected)
+    [InlineData("https://publisher.example/cover.jpg", "?edition=2", "replace_cover")]
+    [InlineData("https://publisher.example/cover.jpg", null, "replace_cover")]
+    [InlineData("http://publisher.example/cover.jpg", "", "candidate")]
+    [InlineData("https://127.0.0.1/cover.jpg", "", "candidate")]
+    public void CoverProposalRequiresAnEvidenceUrlAndHttpsCandidateNotCitationMetadata(string cover, string? citationQuery, string expected)
     {
         const string sourceUrl = "https://publisher.example/manga";
         var response = System.Text.Json.JsonSerializer.Serialize(new[]
@@ -81,14 +81,14 @@ public sealed class IssueProposalActionsTests
     [Theory]
     [InlineData("""{"output":[{"type":"web_search_call"}]}""", "no URL citations")]
     [InlineData("""{"output":[]}""", "no web search call")]
-    public void UncitedResearchPreservesReasonButBlocksCitationRequiredAction(string providerOutput, string diagnostic)
+    public void UncitedResearchPreservesDiagnosticWithoutBlockingTheProposal(string providerOutput, string diagnostic)
     {
         using var provider = System.Text.Json.JsonDocument.Parse(providerOutput);
         const string response = """[{"number":1,"action":"mark_hiatus","reason":"A hiatus was suggested","sourceUrl":"https://publisher.example/hiatus"}]""";
         var draft = IssueProposalActions.Create(Guid.NewGuid(), "key", Guid.NewGuid(), "snapshot", 1,
             IssueProposalResearch.AttachSources(provider.RootElement, response), null, null, "mangadex-release-stalled");
-        Assert.Equal("leave", draft.Action);
-        Assert.Null(draft.SourceUrl);
+        Assert.Equal("mark_hiatus", draft.Action);
+        Assert.Equal("https://publisher.example/hiatus", draft.SourceUrl);
         Assert.Contains("A hiatus was suggested", draft.Text);
         Assert.Contains(diagnostic, draft.Text);
     }
@@ -98,10 +98,10 @@ public sealed class IssueProposalActionsTests
     [InlineData("clear_hiatus", "mangadex-language-coverage", "", "", "clear_hiatus")]
     [InlineData("mark_complete", "mangadex-release-stalled", "", "", "mark_complete")]
     [InlineData("record_external", "mangadex-language-coverage", "4.5", "pt-br", "record_external")]
-    [InlineData("record_external", "mangadex-language-coverage", "4.5555", "en", "leave")]
+    [InlineData("record_external", "mangadex-language-coverage", "4.5555", "en", "candidate")]
     [InlineData("repair_mal", "mangadex-identity-mismatch", "42", "", "repair_mal")]
     [InlineData("repair_mangaupdates", "mangadex-release-stalled", "abc123", "", "repair_mangaupdates")]
-    [InlineData("repair_mangaupdates", "mangadex-release-stalled", "bad/path", "", "leave")]
+    [InlineData("repair_mangaupdates", "mangadex-release-stalled", "bad/path", "", "candidate")]
     public void ParsesAdditionalActions(string action, string kind, string value, string language, string expected)
     {
         const string sourceUrl = "https://publisher.example/announcement";
@@ -112,9 +112,9 @@ public sealed class IssueProposalActionsTests
     }
     [Theory]
     [InlineData("mangadex-release-stalled", "https://publisher.example/hiatus", "mark_hiatus")]
-    [InlineData("mangadex-release-stalled", "https://other.example/page", "leave")]
-    [InlineData("mangadex-language-coverage", "https://publisher.example/hiatus", "leave")]
-    public void HiatusRequiresAnExactResearchCitationAndAStallIssue(string kind, string citedUrl, string expected)
+    [InlineData("mangadex-release-stalled", "https://other.example/page", "mark_hiatus")]
+    [InlineData("mangadex-language-coverage", "https://publisher.example/hiatus", "candidate")]
+    public void HiatusRequiresAStallIssueButNotAMatchingCitation(string kind, string citedUrl, string expected)
     {
         const string response = """[{"number":1,"action":"mark_hiatus","reason":"Publisher announced a hiatus","sourceUrl":"https://publisher.example/hiatus"}]""";
         var draft = IssueProposalActions.Create(Guid.NewGuid(), "key", Guid.NewGuid(), "snapshot", 1,
@@ -134,7 +134,7 @@ public sealed class IssueProposalActionsTests
     }
     [Theory]
     [InlineData("snooze", 30, "snooze")]
-    [InlineData("snooze", 999, "leave")]
+    [InlineData("snooze", 999, "candidate")]
     [InlineData("delete", 30, "leave")]
     [InlineData("repair_mangadex", 30, "leave")]
     public void ParseOnlyAllowsSupportedValidatedActions(string action, int days, string expected)
@@ -152,6 +152,18 @@ public sealed class IssueProposalActionsTests
         var draft = IssueProposalActions.Create(Guid.NewGuid(), "key", Guid.NewGuid(), "snapshot", 1, response, candidate.ToString(), "42");
         Assert.Equal("repair_mangadex", draft.Action);
         Assert.Equal(candidate.ToString(), draft.ReplacementId);
+    }
+
+    [Fact]
+    public void KeepsACoverSourceWithoutAnImageAsANonApprovableCandidate()
+    {
+        const string response = """[{"number":1,"action":"replace_cover","reason":"Publisher page","sourceUrl":"https://publisher.example/book"}]""";
+        var draft = IssueProposalActions.Create(Guid.NewGuid(), "key", Guid.NewGuid(), "snapshot", 1,
+            response, null, null, "cover-image");
+        Assert.Equal("candidate", draft.Action);
+        Assert.Equal("https://publisher.example/book", draft.SourceUrl);
+        Assert.Null(draft.ActionValue);
+        Assert.False(IssueProposalActions.IsActionable(draft.Action));
     }
 
     [Fact]
