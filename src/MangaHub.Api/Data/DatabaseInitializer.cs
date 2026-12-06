@@ -255,6 +255,27 @@ public sealed class DatabaseInitializer(MangaHubDbContext db)
 
             WITH first_apply AS (
                 INSERT INTO app_migrations ("Name")
+                VALUES ('issue-proposal-validation-refresh-v1')
+                ON CONFLICT ("Name") DO NOTHING
+                RETURNING "Name"
+            ), discarded AS (
+                DELETE FROM "ScheduledIssueProposals"
+                WHERE "ReviewedAt" IS NULL AND EXISTS (SELECT 1 FROM first_apply)
+                RETURNING "Id"
+            )
+            UPDATE "IssueProposalSchedules"
+            SET "PendingManualBatch" = json_build_object(
+                    'IssueIds', json_build_array(),
+                    'GroupSize', "GroupSize",
+                    'RequestIntervalSeconds', "RequestIntervalSeconds",
+                    'WebResearch', "WebResearchEnabled")::text,
+                "RunId" = NULL, "LeaseUntil" = NULL, "ManualBatchRunning" = false,
+                "ManualStopRequested" = false, "LastError" = ''
+            WHERE "Id" = 1 AND EXISTS (SELECT 1 FROM first_apply)
+              AND (EXISTS (SELECT 1 FROM discarded) OR "RunId" IS NOT NULL);
+
+            WITH first_apply AS (
+                INSERT INTO app_migrations ("Name")
                 VALUES ('mangaupdates-numeric-id-repair-v1')
                 ON CONFLICT ("Name") DO NOTHING
                 RETURNING "Name"

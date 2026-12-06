@@ -5,6 +5,22 @@ namespace MangaHub.Api.Tests;
 public sealed class IssueProposalActionsTests
 {
     [Theory]
+    [InlineData("""{"proposals":[{"number":1,"action":"snooze","days":7,"reason":"Recheck"}]}""", "snooze", false)]
+    [InlineData("""[{"number":1,"action":"leave","reason":"Uncertain"}]""", "leave", false)]
+    [InlineData("""[{"number":1,"reason":"Recheck"}]""", "leave", true)]
+    [InlineData("""[{"number":1,"action":"snooze","reason":"Recheck"}]""", "leave", true)]
+    [InlineData("""[{"number":1,"action":"repair_mal","value":"12","reason":"ID"}]""", "leave", true)]
+    [InlineData("""[{"number":1,"action":"mark_hiatus","sourceUrl":"https://publisher.example/news","reason":"Hiatus"}]""", "leave", false)]
+    public void RetriesMalformedActionsButNotDeliberateLeaveOrMissingEvidence(string response, string action, bool retry)
+    {
+        var malformed = false;
+        var draft = IssueProposalActions.Create(Guid.NewGuid(), "key", Guid.NewGuid(), "snapshot", 1,
+            response, null, null, "mangadex-release-stalled", () => malformed = true);
+        Assert.Equal(action, draft.Action);
+        Assert.Equal(retry, malformed);
+    }
+
+    [Theory]
     [InlineData("https://publisher.example/cover.jpg", "", "replace_cover")]
     [InlineData("https://publisher.example/cover.jpg", "?utm_source=openai", "replace_cover")]
     [InlineData("https://publisher.example/cover.jpg", "?edition=2", "leave")]

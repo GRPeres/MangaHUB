@@ -284,6 +284,8 @@ public sealed class AdminController(CurrentUserService currentUsers, AdminServic
         var issue = await issues.GetDetailsAsync(issueId, cancellationToken);
         if (issue is null || issue.Status != "open" || IssueProposalActions.Fingerprint(issue.MetadataJson) != draft.EvidenceSnapshot)
             return Conflict("The issue changed after this draft was created. Leave it unchanged or generate a new draft.");
+        if (!IssueProposalActions.Supports(draft.Action, issue.Kind))
+            return BadRequest("This action is not supported for the current issue type.");
 
         var recheck = false;
         if (draft.Action == "refresh_chapters")

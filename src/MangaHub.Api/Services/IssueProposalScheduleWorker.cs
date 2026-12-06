@@ -99,19 +99,43 @@ public sealed class IssueProposalScheduleWorker(IServiceScopeFactory scopes, ICo
                 var seconds = group[0].Research ? ResearchTimeoutSeconds : DraftTimeoutSeconds;
                 using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
                 deadline.CancelAfter(TimeSpan.FromSeconds(seconds));
-                string text;
+                var drafts = new ScheduledIssueProposal[group.Length];
                 try
                 {
-                    text = await DraftAsync(group, key ?? "", model, deadline.Token);
+                    var text = await DraftAsync(group, key ?? "", model, deadline.Token);
+                    var retry = new List<int>();
+                    for (var i = 0; i < group.Length; i++)
+                    {
+                        var position = i;
+                        drafts[i] = Parse(group[i], i + 1, text, () => retry.Add(position));
+                    }
+                    if (retry.Count > 0)
+                    {
+                        try
+                        {
+                            var repaired = await DraftAsync(retry.Select(i => group[i]).ToArray(), key ?? "", model, deadline.Token, retry: true);
+                            for (var i = 0; i < retry.Count; i++)
+                            {
+                                var replacement = Parse(group[retry[i]], i + 1, repaired);
+                                if (IssueProposalActions.IsActionable(replacement.Action))
+                                    drafts[retry[i]] = replacement;
+                            }
+                        }
+                        catch (Exception ex) when (!token.IsCancellationRequested)
+                        {
+                            logger.LogWarning(ex, "Issue proposal format retry failed for run {RunId}. Keeping the initial drafts.", runId);
+                        }
+                    }
                 }
                 catch (OperationCanceledException ex) when (deadline.IsCancellationRequested && !token.IsCancellationRequested)
                 {
                     var mode = group[0].Research ? " with web research" : "";
                     throw new TimeoutException($"Proposal request {index}{mode} exceeded its {seconds}-second time limit. Try fewer issues per request.", ex);
                 }
-                db.ScheduledIssueProposals.AddRange(group.Select((packet, i) => IssueProposalActions.Create(
+                ScheduledIssueProposal Parse(Packet packet, int number, string response, Action? malformed = null) => IssueProposalActions.Create(
                     runId, manual is null ? packet.Key : $"manual:{runId:N}:{packet.Id:N}", packet.Id, packet.Snapshot,
-                    i + 1, text, packet.Candidate, packet.ExpectedMal, packet.Kind)));
+                    number, response, packet.Candidate, packet.ExpectedMal, packet.Kind, malformed, packet.Research);
+                db.ScheduledIssueProposals.AddRange(drafts);
                 await db.SaveChangesAsync(token);
             }
             if (manual is not null && index == 0) error = "No eligible open issues were found.";
@@ -147,23 +171,30 @@ public sealed class IssueProposalScheduleWorker(IServiceScopeFactory scopes, ICo
             issue.Kind, issue.TitleSnapshot, data, research);
     }
 
-    private async Task<string> DraftAsync(Packet[] group, string key, string model, CancellationToken token)
+    private async Task<string> DraftAsync(Packet[] group, string key, string model, CancellationToken token, bool retry = false)
     {
         var research = group[0].Research;
         var instructions = IssueProposalActions.Instructions;
         if (research) instructions += "\n" + IssueProposalResearch.Instructions;
+        instructions += "\nUse only the allowedActions listed for each issue. If you recommend a change, populate its required fields instead of putting the fix only in reason.";
+        if (retry) instructions += "\nThis is a format retry. Check each required field before replying; use leave if the evidence does not support a valid fix.";
         var input = JsonSerializer.Serialize(group.Select((item, index) => new
         {
-            number = index + 1, item.Kind, item.Title, item.Evidence, item.Catalog, verifiedReplacementId = item.Candidate
+            number = index + 1, item.Kind, item.Title, item.Evidence, item.Catalog, verifiedReplacementId = item.Candidate,
+            allowedActions = IssueProposalActions.AllowedActions(item.Kind, research, item.Candidate is not null)
         }));
         if (chatGpt.Enabled) return await chatGpt.DraftAsync(model, instructions, input, token, research);
+        var structured = config.GetValue<bool>("MangaHub:IssueProposals:UseStructuredOutput");
+        if (structured) instructions += "\nFor this response, wrap the array in the proposals property required by the schema.";
         using var request = new HttpRequestMessage(HttpMethod.Post, "https://api.openai.com/v1/responses");
         request.Headers.Authorization = new("Bearer", key);
-        request.Content = JsonContent.Create(new
+        var body = new Dictionary<string, object>
         {
-            model, store = false, max_output_tokens = 400 + 160 * group.Length,
-            instructions, input, tools = research ? new[] { new { type = "web_search" } } : []
-        });
+            ["model"] = model, ["store"] = false, ["max_output_tokens"] = 600 + 240 * group.Length,
+            ["instructions"] = instructions, ["input"] = input, ["tools"] = research ? new[] { new { type = "web_search" } } : []
+        };
+        if (structured) body["text"] = StructuredOutput;
+        request.Content = JsonContent.Create(body);
         using var client = clients.CreateClient();
         client.Timeout = Timeout.InfiniteTimeSpan;
         using var response = await client.SendAsync(request, token);
@@ -179,4 +210,18 @@ public sealed class IssueProposalScheduleWorker(IServiceScopeFactory scopes, ICo
         if (string.IsNullOrWhiteSpace(text)) throw new InvalidOperationException("No proposal text returned.");
         return research ? IssueProposalResearch.AttachSources(doc.RootElement, text) : text;
     }
+
+    private static readonly JsonElement StructuredOutput = JsonSerializer.Deserialize<JsonElement>("""
+        {"format":{"type":"json_schema","name":"issue_proposals","strict":true,"schema":{
+          "type":"object","additionalProperties":false,"required":["proposals"],"properties":{
+            "proposals":{"type":"array","items":{
+              "type":"object","additionalProperties":false,
+              "required":["number","action","reason","days","value","language","sourceUrl"],
+              "properties":{"number":{"type":"integer"},"action":{"type":"string"},"reason":{"type":"string"},
+                "days":{"type":["integer","null"]},"value":{"type":["string","null"]},
+                "language":{"type":["string","null"]},"sourceUrl":{"type":["string","null"]}}
+            }}
+          }
+        }}}
+        """);
 }
