@@ -135,6 +135,8 @@ public sealed class ApiHttpClient(HttpClient http, SessionTokenStore tokens)
         {
             using var document = JsonDocument.Parse(body);
             var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+                return root.ValueKind == JsonValueKind.String ? root.GetString() ?? "" : body[..Math.Min(300, body.Length)];
             foreach (var property in new[] { "detail", "title", "message" })
             {
                 if (root.TryGetProperty(property, out var value) && value.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(value.GetString()))

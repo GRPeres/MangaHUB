@@ -882,9 +882,13 @@ public sealed class ReaderService(
 
     private static string ReaderModeQuery(MangaEntry entry) => UsesVerticalReader(entry) ? "&vertical=true" : "";
 
-    private static bool UsesVerticalReader(MangaEntry entry) =>
-        entry.MediaType.Contains("manhwa", StringComparison.OrdinalIgnoreCase)
-        || entry.MediaType.Contains("webtoon", StringComparison.OrdinalIgnoreCase);
+    private static bool UsesVerticalReader(MangaEntry entry) => CatalogMediaFormats.Parse(entry.MediaTypeCode ?? entry.MediaType) switch
+    {
+        CatalogMediaFormat.Manhwa or CatalogMediaFormat.Webtoon => true,
+        CatalogMediaFormat.Imported => entry.MediaType.Contains("manhwa", StringComparison.OrdinalIgnoreCase)
+            || entry.MediaType.Contains("webtoon", StringComparison.OrdinalIgnoreCase),
+        _ => false
+    };
 
     private static MangaSourceChapter? SelectCurrentMangaDexChapter(IReadOnlyList<MangaSourceChapter> chapters, string currentChapter)
     {

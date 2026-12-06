@@ -5,6 +5,29 @@ namespace MangaHub.Infrastructure.Data;
 
 public sealed class MangaHubDbContext(DbContextOptions<MangaHubDbContext> options) : DbContext(options)
 {
+    public const string MediaTypeCodeSql = """
+        CASE replace(replace(lower(btrim("MediaType")), '-', '_'), ' ', '_')
+            WHEN '' THEN 'unspecified'
+            WHEN 'unknown' THEN 'unspecified'
+            WHEN 'unspecified' THEN 'unspecified'
+            WHEN 'manga' THEN 'manga'
+            WHEN 'manhwa' THEN 'manhwa'
+            WHEN 'korean_manhwa' THEN 'manhwa'
+            WHEN 'manhua' THEN 'manhua'
+            WHEN 'webtoon' THEN 'webtoon'
+            WHEN 'webtoons' THEN 'webtoon'
+            WHEN 'light_novel' THEN 'light_novel'
+            WHEN 'novel' THEN 'novel'
+            WHEN 'one_shot' THEN 'one_shot'
+            WHEN 'oneshot' THEN 'one_shot'
+            WHEN 'doujinshi' THEN 'doujinshi'
+            WHEN 'doujin' THEN 'doujinshi'
+            WHEN 'other' THEN 'other'
+            ELSE 'imported'
+        END
+        """;
+
+    public DbSet<MediaType> MediaTypes => Set<MediaType>();
     public DbSet<MangaUser> Users => Set<MangaUser>();
     public DbSet<PasswordResetToken> PasswordResetTokens => Set<PasswordResetToken>();
     public DbSet<EmailVerificationToken> EmailVerificationTokens => Set<EmailVerificationToken>();
@@ -62,6 +85,14 @@ public sealed class MangaHubDbContext(DbContextOptions<MangaHubDbContext> option
             entity.HasIndex(x => new { x.UserId, x.ExpiresAt });
         });
 
+        modelBuilder.Entity<MediaType>(entity =>
+        {
+            entity.ToTable("media_types");
+            entity.HasKey(x => x.Code);
+            entity.Property(x => x.Code).HasMaxLength(24);
+            entity.Property(x => x.Label).HasMaxLength(80);
+        });
+
         modelBuilder.Entity<MangaEntry>(entity =>
         {
             entity.ToTable("manga_entries");
@@ -72,6 +103,9 @@ public sealed class MangaHubDbContext(DbContextOptions<MangaHubDbContext> option
             entity.Property(x => x.MetadataSource).HasMaxLength(40);
             entity.Property(x => x.MyAnimeListId).HasMaxLength(80);
             entity.Property(x => x.MediaType).HasMaxLength(80);
+            entity.Property(x => x.MediaTypeCode).HasMaxLength(24).HasComputedColumnSql(MediaTypeCodeSql, stored: true);
+            entity.HasOne(x => x.CatalogMediaType).WithMany().HasForeignKey(x => x.MediaTypeCode)
+                .OnDelete(DeleteBehavior.Restrict);
             entity.Property(x => x.PublishingStatus).HasMaxLength(80);
             entity.Property(x => x.MangaDexId).HasMaxLength(80);
             entity.Property(x => x.FallbackReaderUrl).HasColumnType("text");

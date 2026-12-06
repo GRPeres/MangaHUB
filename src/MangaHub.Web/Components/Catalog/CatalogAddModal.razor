@@ -88,7 +88,19 @@
                         <MudTextField T="string" @bind-Value="myAnimeListId" Label="MyAnimeList ID" Variant="Variant.Outlined" />
                     </MudItem>
                     <MudItem xs="12" md="4">
-                        <MudTextField T="string" @bind-Value="mediaType" Label="Media type" Variant="Variant.Outlined" />
+                        <MudSelect T="MangaHub.Core.Services.CatalogMediaFormat" @bind-Value="SelectedMediaFormat" Label="Media type" Variant="Variant.Outlined">
+                            @foreach (var format in Enum.GetValues<MangaHub.Core.Services.CatalogMediaFormat>())
+                            {
+                                if (format != MangaHub.Core.Services.CatalogMediaFormat.Imported)
+                                {
+                                    <MudSelectItem Value="@format">@MediaFormatLabel(format)</MudSelectItem>
+                                }
+                                else if (SelectedMediaFormat == format)
+                                {
+                                    <MudSelectItem Value="@format">@mediaType (imported)</MudSelectItem>
+                                }
+                            }
+                        </MudSelect>
                     </MudItem>
                     <MudItem xs="12" md="4">
                         <MudTextField T="string" @bind-Value="publishingStatus" Label="Publishing status" Variant="Variant.Outlined" />

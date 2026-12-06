@@ -510,5 +510,31 @@ public sealed class DatabaseInitializer(MangaHubDbContext db)
             CREATE INDEX IF NOT EXISTS "IX_notifications_UserId_ReadAt_CreatedAt" ON notifications ("UserId", "ReadAt", "CreatedAt");
             CREATE UNIQUE INDEX IF NOT EXISTS "IX_web_push_subscriptions_Endpoint" ON web_push_subscriptions ("Endpoint");
             """);
+
+        await db.Database.ExecuteSqlRawAsync($$"""
+            CREATE TABLE IF NOT EXISTS media_types (
+                "Code" character varying(24) PRIMARY KEY,
+                "Label" character varying(80) NOT NULL
+            );
+            INSERT INTO media_types ("Code", "Label") VALUES
+                ('unspecified', 'Unspecified'), ('manga', 'Manga'), ('manhwa', 'Manhwa'),
+                ('manhua', 'Manhua'), ('webtoon', 'Webtoon'), ('light_novel', 'Light novel'),
+                ('novel', 'Novel'), ('one_shot', 'One-shot'), ('doujinshi', 'Doujinshi'),
+                ('other', 'Other'), ('imported', 'Imported format')
+            ON CONFLICT ("Code") DO NOTHING;
+
+            ALTER TABLE manga_entries ADD COLUMN IF NOT EXISTS "MediaTypeCode" character varying(24)
+                GENERATED ALWAYS AS ({{MangaHubDbContext.MediaTypeCodeSql}}) STORED;
+            DO $media_type$
+            BEGIN
+                IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'manga_entries'::regclass
+                    AND conname = 'FK_manga_entries_media_types_MediaTypeCode') THEN
+                    ALTER TABLE manga_entries ADD CONSTRAINT "FK_manga_entries_media_types_MediaTypeCode"
+                        FOREIGN KEY ("MediaTypeCode") REFERENCES media_types ("Code") ON DELETE RESTRICT;
+                END IF;
+            END;
+            $media_type$;
+            CREATE INDEX IF NOT EXISTS "IX_manga_entries_MediaTypeCode" ON manga_entries ("MediaTypeCode");
+            """);
     }
 }

@@ -273,10 +273,16 @@ else
                             }
                         }
                         <MudDivider />
+                        @if (approvalFeedbackId == draft.Id && approvalError is { } approvalFailure)
+                        {
+                            <MudAlert Severity="Severity.Error" Dense="true">@approvalFailure</MudAlert>
+                        }
                         <MudStack Row="true" Wrap="Wrap.Wrap" Justify="Justify.FlexEnd">
                             @if (draft.Action is "repair_mangadex" or "snooze" or "mark_hiatus" || AdditionalDraftAction(draft) is not null)
                             {
-                                <MudButton Color="Color.Primary" Variant="Variant.Filled" Disabled="@scheduleBusy" OnClick="() => ApproveDraftAsync(draft.Id)">Approve and apply</MudButton>
+                                <MudButton Color="Color.Primary" Variant="Variant.Filled" Disabled="@scheduleBusy" OnClick="() => ApproveDraftAsync(draft.Id)">
+                                    @(approvingDraftId == draft.Id ? "Applying..." : "Approve and apply")
+                                </MudButton>
                             }
                             <MudButton Disabled="@scheduleBusy" OnClick="() => ReviewScheduledDraftAsync(draft.Id)">Leave unchanged</MudButton>
                         </MudStack>
@@ -788,20 +794,45 @@ else
         _ => null
     };
 
+    private Guid? approvingDraftId;
+    private Guid? approvalFeedbackId;
+    private string? approvalError;
+
     private async Task ApproveDraftAsync(Guid id)
     {
         if (!canManage || scheduleBusy) return;
         scheduleBusy = true;
+        approvingDraftId = id;
+        approvalFeedbackId = id;
+        approvalError = null;
         try
         {
             var result = await AdminApi.ApproveScheduledDraftAsync(id);
-            if (result.Value is not { Applied: true } approval) { Messages.Warning(result.Error ?? "The proposal was not applied."); return; }
+            if (result.Value is not { Applied: true } approval)
+            {
+                approvalError = string.IsNullOrWhiteSpace(result.Error)
+                    ? $"The API did not confirm approval (HTTP {result.StatusCode}). Refresh drafts before retrying."
+                    : result.Error;
+                return;
+            }
+            proposalSchedule?.Drafts.RemoveAll(draft => draft.Id == id);
             if (approval.Warning is { } warning) Messages.Warning(warning);
             else Messages.Success("Proposal applied.");
+            await InvokeAsync(StateHasChanged);
             await LoadAsync();
             await OpenProposalScheduleAsync();
         }
-        finally { scheduleBusy = false; }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or System.Text.Json.JsonException)
+        {
+            const string message = "Could not confirm the latest state. Refresh drafts before retrying.";
+            if (proposalSchedule?.Drafts.Any(draft => draft.Id == id) == true) approvalError = message;
+            else Messages.Warning(message);
+        }
+        finally
+        {
+            approvingDraftId = null;
+            scheduleBusy = false;
+        }
     }
 
     private bool batchRunning;

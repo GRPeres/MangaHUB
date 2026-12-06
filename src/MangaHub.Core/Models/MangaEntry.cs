@@ -14,6 +14,8 @@ public sealed class MangaEntry
     public string OpenLibraryKey { get; set; } = "";
     public int? FirstPublishYear { get; set; }
     public string MediaType { get; set; } = "";
+    public string? MediaTypeCode { get; private set; }
+    public MediaType? CatalogMediaType { get; set; }
     public string PublishingStatus { get; set; } = "";
     public bool PublishingHiatusOverride { get; set; }
     public string PublishingHiatusSource { get; set; } = "";

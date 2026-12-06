@@ -52,7 +52,7 @@ public sealed class CatalogService(
                 MyAnimeListId = entry.MyAnimeListId.Trim(),
                 OpenLibraryKey = entry.OpenLibraryKey.Trim(),
                 FirstPublishYear = entry.FirstPublishYear,
-                MediaType = entry.MediaType.Trim(),
+                MediaType = CatalogMediaFormats.Normalize(entry.MediaType),
                 PublishingStatus = entry.PublishingStatus.Trim(),
                 ChapterCount = entry.ChapterCount,
                 VolumeCount = entry.VolumeCount,
@@ -100,7 +100,7 @@ public sealed class CatalogService(
         manga.MyAnimeListId = entry.MyAnimeListId.Trim();
         manga.OpenLibraryKey = entry.OpenLibraryKey.Trim();
         manga.FirstPublishYear = entry.FirstPublishYear;
-        manga.MediaType = entry.MediaType.Trim();
+        manga.MediaType = CatalogMediaFormats.Normalize(entry.MediaType);
         var publishingStatus = entry.PublishingStatus.Trim();
         if (!string.Equals(manga.PublishingStatus, publishingStatus, StringComparison.OrdinalIgnoreCase))
         {

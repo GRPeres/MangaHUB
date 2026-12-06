@@ -1,3 +1,4 @@
+using MangaHub.Core.Services;
 using MangaHub.Web.API.DTOs;
 using MangaHub.Web.API.Services;
 using Microsoft.AspNetCore.Components;
@@ -28,6 +29,22 @@ public partial class CatalogAddModal
     private string openLibraryKey = "";
     private int? firstPublishYear;
     private string mediaType = "";
+    private CatalogMediaFormat SelectedMediaFormat
+    {
+        get => CatalogMediaFormats.Parse(mediaType);
+        set
+        {
+            if (value != CatalogMediaFormat.Imported) mediaType = CatalogMediaFormats.ToCode(value);
+        }
+    }
+
+    private static string MediaFormatLabel(CatalogMediaFormat format) => format switch
+    {
+        CatalogMediaFormat.Unspecified => "Unspecified",
+        CatalogMediaFormat.LightNovel => "Light novel",
+        CatalogMediaFormat.OneShot => "One-shot",
+        _ => format.ToString()
+    };
     private string publishingStatus = "";
     private int? chapterCount;
     private int? volumeCount;
