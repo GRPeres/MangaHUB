@@ -192,6 +192,7 @@
     private ElementReference verticalEnd;
     private DotNetObjectReference<Reader>? verticalReaderReference;
     private Guid verticalObservedChapterId;
+    private Guid verticalEndObservedChapterId;
     private string pageImageVersion = Guid.NewGuid().ToString("N");
     private string? loadingPreviewUrl;
     private ReaderPreparationStatus? readerPreparation;
@@ -247,6 +248,7 @@
             pageImageVersion = Guid.NewGuid().ToString("N");
             markedReadChapterId = Guid.Empty;
             verticalObservedChapterId = Guid.Empty;
+            verticalEndObservedChapterId = Guid.Empty;
         }
     }
 
@@ -264,6 +266,13 @@
                 ? new ReaderSettings(preferredLanguage)
                 : MangaHub.Web.Services.ReaderSettings.Normalize(storedSettings);
             await InvokeAsync(StateHasChanged);
+        }
+
+        if (IsVerticalReader && verticalObservedChapterId != ChapterId)
+        {
+            verticalObservedChapterId = ChapterId;
+            verticalReaderReference ??= DotNetObjectReference.Create(this);
+            await JS.InvokeVoidAsync("mangaHubReader.observeVerticalPages", pageFrame, verticalReaderReference);
         }
 
         if (scrollToInitialPage)
@@ -629,14 +638,13 @@
 
     private async Task ObserveVerticalEnd(int pageIndex)
     {
-        if (pageIndex != PageCount - 1 || verticalObservedChapterId == ChapterId)
+        if (pageIndex != PageCount - 1 || verticalEndObservedChapterId == ChapterId)
         {
             return;
         }
 
-        verticalObservedChapterId = ChapterId;
-        verticalReaderReference?.Dispose();
-        verticalReaderReference = DotNetObjectReference.Create(this);
+        verticalEndObservedChapterId = ChapterId;
+        verticalReaderReference ??= DotNetObjectReference.Create(this);
         await JS.InvokeVoidAsync("mangaHubReader.observeVerticalEnd", pageFrame, verticalEnd, verticalReaderReference);
     }
 

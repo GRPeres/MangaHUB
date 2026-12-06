@@ -229,6 +229,12 @@ else
                             <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined">@(draft.Manual ? "Manual" : "Scheduled")</MudChip>
                         </MudStack>
                         <MudDivider />
+                        @if (draft.Action is null or "" or "leave")
+                        {
+                            <MudAlert Severity="Severity.Warning" Dense="true">
+                                No fix available in this draft. Leaving it unchanged marks the draft reviewed; it does not resolve the issue.
+                            </MudAlert>
+                        }
                         @if (draft.Action == "repair_mangadex")
                         {
                             <MudText Typo="Typo.body2">Replace MangaDex ID with <strong>@draft.ReplacementId</strong>.</MudText>
@@ -269,6 +275,10 @@ else
                                 if (Uri.TryCreate(link, UriKind.Absolute, out var source) && source.Scheme is "https" or "http" && string.IsNullOrEmpty(source.UserInfo))
                                 {
                                     <a href="@source.AbsoluteUri" target="_blank" rel="noopener noreferrer" style="overflow-wrap: anywhere">@source.AbsoluteUri</a>
+                                }
+                                else
+                                {
+                                    <MudText Typo="Typo.caption">@link</MudText>
                                 }
                             }
                         }

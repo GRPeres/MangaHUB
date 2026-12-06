@@ -59,7 +59,7 @@ public static class IssueProposalActions
         var draft = new ScheduledIssueProposal
         {
             RunId = run, GroupId = Guid.NewGuid(), EvidenceKey = key, IssueId = issueId, EvidenceSnapshot = snapshot,
-            Action = "leave", Text = "No valid per-issue response was returned. Leave this issue unchanged."
+            Action = "leave", Text = "No action available: the provider did not return a valid response for this issue. Try a new draft."
                 + (sections.Length == 2 ? IssueProposalResearch.SourcesSeparator + sections[1] : "")
         };
         try
@@ -78,7 +78,10 @@ public static class IssueProposalActions
                 || string.IsNullOrWhiteSpace(reason.GetString())) return draft;
             draft.Text = reason.GetString()![..Math.Min(2000, reason.GetString()!.Length)];
             if (sections.Length == 2) draft.Text += "\n\nResearch sources:\n" + sections[1];
-            if (!row.TryGetProperty("action", out var action) || action.ValueKind != JsonValueKind.String) return draft;
+            if (!row.TryGetProperty("action", out var action) || action.ValueKind != JsonValueKind.String)
+                return Explain("No action available: the provider returned an explanation but did not specify an action.");
+            if (action.GetString() == "leave")
+                return Explain("The AI recommended no change. Its reasoning is below; the issue stays open for manual review.");
             if (action.GetString() == "repair_mangadex" && Guid.TryParse(verifiedCandidate, out var candidate)
                 && !string.IsNullOrWhiteSpace(expectedMalId))
             {
@@ -101,9 +104,26 @@ public static class IssueProposalActions
                 draft.Action = action.GetString();
                 draft.ActionValue = id;
             }
-            else if ((((action.GetString() is "mark_hiatus" or "clear_hiatus" or "mark_complete" or "record_external")
-                    && (kind is "mangadex-release-stalled" or "mangadex-language-coverage"))
-                    || (action.GetString() == "replace_cover" && kind == "cover-image"))
+            else if (action.GetString() == "replace_cover" && kind == "cover-image")
+            {
+                if (ReadValue(row, "value", 2048) is not { } cover || !IsCoverCandidate(cover))
+                {
+                    draft.Text = "No cover applied: the proposal did not include a valid direct HTTPS image URL.\n\n" + draft.Text;
+                    return draft;
+                }
+                var cited = sections.Length == 2 && ReadValue(row, "sourceUrl", 2048) is { } sourceValue
+                    ? FindCoverCitation(sourceValue, sections[1]) : null;
+                if (cited is null)
+                {
+                    draft.Text = "No cover applied: the proposed source was not verified against the returned web citations.\n\n" + draft.Text;
+                    return draft;
+                }
+                draft.Action = "replace_cover";
+                draft.ActionValue = cover;
+                draft.SourceUrl = cited;
+            }
+            else if ((action.GetString() is "mark_hiatus" or "clear_hiatus" or "mark_complete" or "record_external")
+                && (kind is "mangadex-release-stalled" or "mangadex-language-coverage")
                 && sections.Length == 2 && row.TryGetProperty("sourceUrl", out var source)
                 && source.ValueKind == JsonValueKind.String
                 && Uri.TryCreate(source.GetString(), UriKind.Absolute, out var url)
@@ -111,12 +131,8 @@ public static class IssueProposalActions
                 && sections[1].Split('\n', StringSplitOptions.TrimEntries).Contains(url.AbsoluteUri, StringComparer.Ordinal))
             {
                 var actionName = action.GetString();
-                if (actionName == "replace_cover")
-                {
-                    if (ReadValue(row, "value", 2048) is not { } cover || !IsCoverCandidate(cover)) return draft;
-                    draft.ActionValue = cover;
-                }
-                if (actionName == "mark_hiatus" && kind != "mangadex-release-stalled") return draft;
+                if (actionName == "mark_hiatus" && kind != "mangadex-release-stalled")
+                    return Explain("Hiatus not applied: this action is only available for stalled-release issues.");
                 if (actionName == "record_external")
                 {
                     if (kind != "mangadex-language-coverage" || ReadValue(row, "value", 24) is not { } chapter
@@ -124,16 +140,37 @@ public static class IssueProposalActions
                             System.Globalization.CultureInfo.InvariantCulture, out var numberValue)
                         || numberValue is < 0 or > 9999999.999m || decimal.Round(numberValue, 3) != numberValue
                         || ReadValue(row, "language", 12) is not { Length: >= 2 } language
-                        || !language.All(ch => char.IsAsciiLetter(ch) || ch == '-')) return draft;
+                        || !language.All(ch => char.IsAsciiLetter(ch) || ch == '-'))
+                        return Explain("External progress not applied: the issue type, chapter number, or language was invalid.");
                     draft.ActionValue = chapter;
                     draft.ActionLanguage = language.ToLowerInvariant();
                 }
                 draft.Action = actionName;
                 draft.SourceUrl = url.AbsoluteUri;
             }
+            if (draft.Action == "leave")
+            {
+                return Explain(action.GetString() switch
+                {
+                    "repair_mangadex" => "MangaDex repair not available: no replacement ID was verified for this issue.",
+                    "snooze" => "Snooze not available: the proposal must specify 7, 30, or 90 days.",
+                    "mark_hiatus" or "clear_hiatus" or "mark_complete" or "record_external" =>
+                        "No action available: this issue does not support the proposed action, or the cited source could not be verified.",
+                    "repair_mal" or "repair_mangaupdates" =>
+                        "ID repair not available: the proposed ID or issue type was invalid.",
+                    "replace_cover" or "refresh_chapters" => "No action available: this issue does not support the proposed action.",
+                    _ => "No action available: the provider proposed an unsupported action. Review the issue manually or try a new draft."
+                });
+            }
         }
         catch (JsonException) { }
         return draft;
+
+        ScheduledIssueProposal Explain(string explanation)
+        {
+            draft.Text = explanation + "\n\n" + draft.Text;
+            return draft;
+        }
     }
 
     public static bool IsActionable(string? action) => action is "repair_mangadex" or "snooze" or "mark_hiatus"
@@ -143,6 +180,28 @@ public static class IssueProposalActions
         value.Length <= 2048 && Uri.TryCreate(value, UriKind.Absolute, out var uri)
         && uri.Scheme == Uri.UriSchemeHttps && uri.HostNameType == UriHostNameType.Dns
         && !uri.IsLoopback && string.IsNullOrEmpty(uri.UserInfo);
+
+    private static string? FindCoverCitation(string proposedSource, string sources)
+    {
+        if (!TryGetSource(proposedSource, out var proposed)) return null;
+        var expected = WithoutTracking(proposed!);
+        foreach (var source in sources.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+            if (TryGetSource(source, out var citation) && WithoutTracking(citation!) == expected)
+                return citation!.AbsoluteUri;
+        return null;
+
+        static bool TryGetSource(string value, out Uri? uri) =>
+            Uri.TryCreate(value, UriKind.Absolute, out uri)
+            && uri.Scheme is "https" or "http" && string.IsNullOrEmpty(uri.UserInfo);
+
+        static string WithoutTracking(Uri uri)
+        {
+            var builder = new UriBuilder(uri);
+            builder.Query = string.Join("&", uri.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries)
+                .Where(part => !part.StartsWith("utm_", StringComparison.OrdinalIgnoreCase)));
+            return builder.Uri.AbsoluteUri;
+        }
+    }
 
     private static string? ReadValue(JsonElement row, string key, int maxLength) =>
         row.TryGetProperty(key, out var field) && field.ValueKind == JsonValueKind.String

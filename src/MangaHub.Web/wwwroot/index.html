@@ -264,9 +264,9 @@
                     frame.mangaHubVerticalObserver.disconnect();
                     delete frame.mangaHubVerticalObserver;
                 }
-                if (frame && frame.mangaHubVerticalPageObserver) {
-                    frame.mangaHubVerticalPageObserver.disconnect();
-                    delete frame.mangaHubVerticalPageObserver;
+                if (frame && frame.mangaHubVerticalPageCleanup) {
+                    frame.mangaHubVerticalPageCleanup();
+                    delete frame.mangaHubVerticalPageCleanup;
                 }
             },
             observeVerticalEnd: function (frame, endMarker, dotNetReference) {
@@ -287,20 +287,44 @@
                     threshold: 0.5
                 });
                 frame.mangaHubVerticalObserver.observe(endMarker);
-
-                frame.mangaHubVerticalPageObserver = new IntersectionObserver(function (entries) {
-                    entries.forEach(function (entry) {
-                        if (entry.isIntersecting) {
-                            dotNetReference.invokeMethodAsync("SetVerticalPage", Number(entry.target.dataset.readerPage));
-                        }
+            },
+            observeVerticalPages: function (frame, dotNetReference) {
+                if (!frame || !frame.parentElement) return;
+                if (frame.mangaHubVerticalPageCleanup) frame.mangaHubVerticalPageCleanup();
+                var root = frame.parentElement;
+                var images = Array.from(frame.querySelectorAll("[data-reader-page]"));
+                var previous = -1;
+                var tick = 0;
+                function update() {
+                    tick = 0;
+                    var bounds = root.getBoundingClientRect();
+                    var top = Math.max(bounds.top, 0);
+                    var bottom = Math.min(bounds.bottom, window.innerHeight);
+                    if (bottom <= top) return;
+                    var midpoint = (top + bottom) / 2;
+                    var current = images.find(function (image) {
+                        var rect = image.getBoundingClientRect();
+                        return rect.height > 0 && rect.bottom > midpoint && rect.top < bottom;
                     });
-                }, {
-                    root: frame.parentElement,
-                    threshold: 0.55
-                });
-                frame.querySelectorAll("[data-reader-page]").forEach(function (image) {
-                    frame.mangaHubVerticalPageObserver.observe(image);
-                });
+                    if (!current) return;
+                    var page = Number(current.dataset.readerPage);
+                    if (page === previous) return;
+                    previous = page;
+                    dotNetReference.invokeMethodAsync("SetVerticalPage", page).catch(function () {});
+                }
+                function schedule() {
+                    if (!tick) tick = requestAnimationFrame(update);
+                }
+                window.addEventListener("scroll", schedule, { capture: true, passive: true });
+                window.addEventListener("resize", schedule);
+                frame.addEventListener("load", schedule, true);
+                frame.mangaHubVerticalPageCleanup = function () {
+                    window.removeEventListener("scroll", schedule, true);
+                    window.removeEventListener("resize", schedule);
+                    frame.removeEventListener("load", schedule, true);
+                    if (tick) cancelAnimationFrame(tick);
+                };
+                schedule();
             },
             scrollVerticalPage: function (frame, pageIndex) {
                 if (!frame) {
