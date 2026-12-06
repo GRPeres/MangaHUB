@@ -6,6 +6,32 @@ namespace MangaHub.Api.Services;
 
 public static class IssueProposalEvidence
 {
+    public static int? ConfirmedCoverageSnooze(string metadata, string? publishingStatus, DateTimeOffset now)
+    {
+        using var document = JsonDocument.Parse(metadata);
+        var root = document.RootElement;
+        if (root.ValueKind != JsonValueKind.Object
+            || !root.TryGetProperty("checkedAt", out var checkedAt) || checkedAt.ValueKind != JsonValueKind.String
+            || !checkedAt.TryGetDateTimeOffset(out var observed) || observed > now || observed < now.AddDays(-7)
+            || ReadNumber(root, "latestAnyLanguageChapter") is not { } latest
+            || !root.TryGetProperty("affectedLanguageSets", out var affected) || affected.ValueKind != JsonValueKind.Array
+            || !affected.EnumerateArray().Any(set =>
+                ReadNumber(set, "latestReadableChapter") is { } readable && readable > 0
+                && ReadNumber(set, "chaptersBehind") is { } gap && gap > 2 && latest - readable == gap))
+            return null;
+
+        return publishingStatus?.Trim().ToLowerInvariant() switch
+        {
+            "completed" => 90,
+            "ongoing" => 30,
+            _ => null
+        };
+
+        static decimal? ReadNumber(JsonElement item, string key) =>
+            item.ValueKind == JsonValueKind.Object && item.TryGetProperty(key, out var value)
+            && value.ValueKind == JsonValueKind.Number && value.TryGetDecimal(out var number) ? number : null;
+    }
+
     private static readonly string[] IssueFields =
     [
         "latestChapter", "referenceChapter", "referenceGap", "externalReaderLatestChapter",

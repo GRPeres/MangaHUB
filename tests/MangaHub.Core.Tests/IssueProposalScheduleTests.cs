@@ -5,12 +5,11 @@ namespace MangaHub.Core.Tests;
 public sealed class IssueProposalScheduleTests
 {
     [Fact]
-    public void DueBatchWaitsUntilAllDraftsAreReviewed()
+    public void DueBatchCanStartWithoutAGlobalReviewGate()
     {
         var now = DateTimeOffset.UtcNow;
         var schedule = new IssueProposalSchedule { Enabled = true, NextRunAt = now.AddHours(-1) };
-        Assert.False(schedule.CanStart(now, hasUnreadDrafts: true));
-        Assert.True(schedule.CanStart(now, hasUnreadDrafts: false));
+        Assert.True(schedule.CanStart(now));
     }
 
     [Fact]
@@ -18,11 +17,11 @@ public sealed class IssueProposalScheduleTests
     {
         var now = DateTimeOffset.UtcNow;
         var schedule = new IssueProposalSchedule();
-        Assert.False(schedule.CanStart(now, false));
+        Assert.False(schedule.CanStart(now));
         schedule.Enabled = true;
         schedule.NextRunAt = now.AddMinutes(1);
-        Assert.False(schedule.CanStart(now, false));
+        Assert.False(schedule.CanStart(now));
         schedule.RunId = Guid.NewGuid();
-        Assert.False(schedule.CanStart(now.AddMinutes(2), false));
+        Assert.False(schedule.CanStart(now.AddMinutes(2)));
     }
 }

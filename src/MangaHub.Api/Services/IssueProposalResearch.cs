@@ -30,29 +30,57 @@ public static class IssueProposalResearch
         there is no repair or actionable lead, follow the timed snooze rules. Keep the required JSON action format.
         """;
 
-    public static string AttachSources(JsonElement response, string text)
+    public static string AttachSources(JsonElement response, string text) => new Evidence().Complete(response, text);
+
+    internal sealed class Evidence
     {
-        var links = new HashSet<string>(StringComparer.Ordinal);
-        var searchReported = false;
-        foreach (var item in response.GetProperty("output").EnumerateArray())
+        private readonly HashSet<string> links = new(StringComparer.Ordinal);
+        private bool searchReported;
+
+        public void Observe(JsonElement evt)
         {
-            if (item.TryGetProperty("type", out var itemType) && itemType.GetString() == "web_search_call")
-                searchReported = true;
-            if (!item.TryGetProperty("content", out var content) || content.ValueKind != JsonValueKind.Array) continue;
+            if (!evt.TryGetProperty("type", out var type)) return;
+            switch (type.GetString())
+            {
+                case "response.web_search_call.completed": searchReported = true; break;
+                case "response.output_text.annotation.added":
+                    if (evt.TryGetProperty("annotation", out var annotation)) AddCitation(annotation);
+                    break;
+                case "response.output_item.done":
+                    if (evt.TryGetProperty("item", out var item)) ReadItem(item);
+                    break;
+            }
+        }
+
+        public string Complete(JsonElement response, string text)
+        {
+            if (response.TryGetProperty("output", out var output) && output.ValueKind == JsonValueKind.Array)
+                foreach (var item in output.EnumerateArray()) ReadItem(item);
+            var sources = links.Count > 0 ? string.Join("\n", links)
+                : searchReported ? NoCitations
+                : "Web research was requested, but the provider reported no web search call or URL citations.";
+            return text + SourcesSeparator + sources;
+        }
+
+        private void ReadItem(JsonElement item)
+        {
+            if (item.TryGetProperty("type", out var type) && type.GetString() == "web_search_call") searchReported = true;
+            if (!item.TryGetProperty("content", out var content) || content.ValueKind != JsonValueKind.Array) return;
             foreach (var part in content.EnumerateArray())
             {
                 if (!part.TryGetProperty("annotations", out var annotations) || annotations.ValueKind != JsonValueKind.Array) continue;
                 foreach (var annotation in annotations.EnumerateArray())
-                    if (annotation.TryGetProperty("type", out var type) && type.GetString() == "url_citation"
-                        && annotation.TryGetProperty("url", out var url) && url.ValueKind == JsonValueKind.String
-                        && Uri.TryCreate(url.GetString(), UriKind.Absolute, out var uri)
-                        && uri.Scheme is "https" or "http" && string.IsNullOrEmpty(uri.UserInfo))
-                        links.Add(uri.AbsoluteUri);
+                    AddCitation(annotation);
             }
         }
-        var sources = links.Count > 0 ? string.Join("\n", links)
-            : searchReported ? NoCitations
-            : "Web research was requested, but the provider reported no web search call or URL citations.";
-        return text + SourcesSeparator + sources;
+
+        private void AddCitation(JsonElement annotation)
+        {
+            if (annotation.TryGetProperty("type", out var type) && type.GetString() == "url_citation"
+                && annotation.TryGetProperty("url", out var url) && url.ValueKind == JsonValueKind.String
+                && Uri.TryCreate(url.GetString(), UriKind.Absolute, out var uri)
+                && uri.Scheme is "https" or "http" && string.IsNullOrEmpty(uri.UserInfo))
+                links.Add(uri.AbsoluteUri);
+        }
     }
 }

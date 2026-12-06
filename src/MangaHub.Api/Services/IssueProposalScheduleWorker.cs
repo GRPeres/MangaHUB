@@ -47,14 +47,13 @@ public sealed class IssueProposalScheduleWorker(IServiceScopeFactory scopes, ICo
         }
         var payload = settings.PendingManualBatch;
         var manual = payload is null ? null : JsonSerializer.Deserialize<ManualIssueProposalBatch>(payload);
-        if (settings.RunId is not null || (manual is null && !settings.CanStart(now, hasUnreadDrafts: false))) return;
+        if (settings.RunId is not null || (manual is null && !settings.CanStart(now))) return;
         var delaySeconds = manual?.RequestIntervalSeconds ?? settings.RequestIntervalSeconds;
 
         var runId = Guid.NewGuid();
         var claimed = await db.IssueProposalSchedules.Where(row => row.Id == settings.Id
                 && row.RunId == null && row.PendingManualBatch == payload
-                && (payload != null || (row.Enabled && (row.NextRunAt == null || row.NextRunAt <= now)))
-                && !db.ScheduledIssueProposals.Any(item => item.ReviewedAt == null))
+                && (payload != null || (row.Enabled && (row.NextRunAt == null || row.NextRunAt <= now))))
             .ExecuteUpdateAsync(update => update.SetProperty(row => row.RunId, runId)
                 .SetProperty(row => row.PendingManualBatch, (string?)null)
                 .SetProperty(row => row.ManualBatchRunning, payload != null)
@@ -67,7 +66,6 @@ public sealed class IssueProposalScheduleWorker(IServiceScopeFactory scopes, ICo
         var index = 0;
         try
         {
-            var known = manual is null ? await db.ScheduledIssueProposals.Select(item => item.EvidenceKey).ToListAsync(token) : [];
             var researchEnabled = manual?.WebResearch ?? settings.WebResearchEnabled;
             var query = db.AdminIssues.AsNoTracking().Where(issue => issue.Status == "open"
                 && issue.ReviewState == "action_required" && (issue.SnoozedUntil == null || issue.SnoozedUntil <= now)
@@ -75,27 +73,55 @@ public sealed class IssueProposalScheduleWorker(IServiceScopeFactory scopes, ICo
                     || (issue.Kind == "cover-image" && researchEnabled)));
             if (manual is { IssueIds.Length: > 0 }) query = query.Where(issue => manual.IssueIds.Contains(issue.Id));
             var entries = await query.OrderBy(issue => issue.CreatedAt).ThenBy(issue => issue.Id).ToListAsync(token);
-            var seen = known.ToHashSet();
-            var groups = entries.Select(issue => CreatePacket(issue, researchEnabled
-                    && issue.Kind is "mangadex-release-stalled" or "mangadex-language-coverage" or "cover-image"))
-                .Where(item => seen.Add(item.Key)).GroupBy(item => item.Research)
+            var packets = entries.Select(issue => CreatePacket(issue, researchEnabled
+                    && issue.Kind is "mangadex-release-stalled" or "mangadex-language-coverage" or "cover-image")).ToArray();
+            var coverage = entries.Where(issue => issue.Kind == "mangadex-language-coverage").ToDictionary(issue => issue.Id);
+            var coverageSubjects = coverage.Values.Select(issue => issue.SubjectId).Distinct().ToArray();
+            var publication = await db.MangaEntries.AsNoTracking().Where(manga => coverageSubjects.Contains(manga.Id))
+                .ToDictionaryAsync(manga => manga.Id, manga => manga.PublishingStatus, token);
+            var ids = packets.Select(packet => packet.Id).ToArray();
+            var history = await db.ScheduledIssueProposals.AsNoTracking()
+                .Where(draft => draft.IssueId.HasValue && ids.Contains(draft.IssueId.Value))
+                .Select(draft => new { draft.Id, draft.IssueId, draft.EvidenceSnapshot, draft.ReviewedAt, draft.Action })
+                .ToListAsync(token);
+            var byIssue = history.ToLookup(draft => draft.IssueId);
+            var stale = packets.SelectMany(packet => byIssue[packet.Id]
+                .Where(draft => draft.ReviewedAt == null && draft.EvidenceSnapshot != packet.Snapshot))
+                .Select(draft => draft.Id).ToArray();
+            if (stale.Length > 0)
+                await db.ScheduledIssueProposals.Where(draft => stale.Contains(draft.Id) && draft.ReviewedAt == null)
+                    .ExecuteUpdateAsync(update => update.SetProperty(draft => draft.ReviewedAt, now), token);
+            var groups = packets.Where(packet => !byIssue[packet.Id].Any(draft => IssueProposalActions.BlocksNewDraft(
+                    packet.Snapshot, draft.EvidenceSnapshot, draft.Action, draft.ReviewedAt, now, manual is not null)))
+                .GroupBy(item => item.Research)
                 .SelectMany(group => group.Chunk(manual?.GroupSize ?? settings.GroupSize));
-            foreach (var group in groups)
+            foreach (var chunk in groups)
             {
                 if (index++ > 0) await Task.Delay(TimeSpan.FromSeconds(delaySeconds), token);
                 var lease = DateTimeOffset.UtcNow.AddSeconds(delaySeconds + ResearchTimeoutSeconds + LeaseBufferSeconds);
                 if (await db.IssueProposalSchedules.Where(row => row.Id == settings.Id && (payload != null || row.Enabled)
                         && row.RunId == runId && !row.ManualStopRequested)
                     .ExecuteUpdateAsync(update => update.SetProperty(row => row.LeaseUntil, lease), token) != 1) break;
-                for (var i = 0; i < group.Length; i++)
+                var unresolved = new List<Packet>();
+                foreach (var original in chunk)
                 {
-                    var packet = group[i];
-                    packet = packet with { Catalog = await IssueProposalEvidence.ReadCatalogAsync(db, packet.SubjectId, token) };
-                    group[i] = packet;
-                    if (packet.Kind != "mangadex-identity-mismatch" || !packet.Evidence.TryGetValue("expectedMyAnimeListId", out var mal)) continue;
-                    var (match, _) = await issueService.RepairMangaDexIdentityAsync(Guid.Empty, packet.Id, token, preview: true, confirmedMalId: mal);
-                    group[i] = packet with { Candidate = match?.Id, ExpectedMal = mal };
+                    var packet = original;
+                    if (packet.Kind == "mangadex-identity-mismatch" && packet.Evidence.TryGetValue("expectedMyAnimeListId", out var mal))
+                    {
+                        var (match, _) = await issueService.RepairMangaDexIdentityAsync(Guid.Empty, packet.Id, token, preview: true, confirmedMalId: mal);
+                        if (match is not null)
+                        {
+                            packet = packet with { Candidate = match.Id, ExpectedMal = mal };
+                            db.ScheduledIssueProposals.Add(Parse(packet, 1,
+                                """[{"number":1,"action":"repair_mangadex","reason":"MangaHub verified the replacement against the expected MyAnimeList ID. Approval rechecks the match before changing the catalog."}]"""));
+                            continue;
+                        }
+                    }
+                    unresolved.Add(packet with { Catalog = await IssueProposalEvidence.ReadCatalogAsync(db, packet.SubjectId, token) });
                 }
+                await db.SaveChangesAsync(token);
+                var group = unresolved.ToArray();
+                if (group.Length == 0) continue;
                 var seconds = group[0].Research ? ResearchTimeoutSeconds : DraftTimeoutSeconds;
                 using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
                 deadline.CancelAfter(TimeSpan.FromSeconds(seconds));
@@ -135,10 +161,23 @@ public sealed class IssueProposalScheduleWorker(IServiceScopeFactory scopes, ICo
                 ScheduledIssueProposal Parse(Packet packet, int number, string response, Action? malformed = null) => IssueProposalActions.Create(
                     runId, manual is null ? packet.Key : $"manual:{runId:N}:{packet.Id:N}", packet.Id, packet.Snapshot,
                     number, response, packet.Candidate, packet.ExpectedMal, packet.Kind, malformed, packet.Research);
+                for (var i = 0; i < group.Length; i++)
+                {
+                    var packet = group[i];
+                    var draft = drafts[i];
+                    if (draft.Action != "leave" || !coverage.TryGetValue(packet.Id, out var issue)
+                        || IssueProposalEvidence.ConfirmedCoverageSnooze(issue.MetadataJson,
+                            publication.GetValueOrDefault(packet.SubjectId), now) is not { } days) continue;
+                    draft.Action = "snooze";
+                    draft.SnoozeDays = days;
+                    draft.Text = $"MangaHub's recent coverage check confirms a translation gap. No verified repair was proposed. "
+                        + (days == 90 ? "The catalog marks publication complete, so recheck in 90 days." : "The catalog marks publication ongoing, so recheck in 30 days.")
+                        + "\n\n" + draft.Text;
+                }
                 db.ScheduledIssueProposals.AddRange(drafts);
                 await db.SaveChangesAsync(token);
             }
-            if (manual is not null && index == 0) error = "No eligible open issues were found.";
+            if (manual is not null && index == 0) error = "No eligible issues without a current draft were found.";
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !token.IsCancellationRequested)
         {

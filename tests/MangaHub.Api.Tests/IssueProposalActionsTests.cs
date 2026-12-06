@@ -5,6 +5,44 @@ namespace MangaHub.Api.Tests;
 public sealed class IssueProposalActionsTests
 {
     [Theory]
+    [InlineData("ongoing", 1, 4, 24, 30)]
+    [InlineData("completed", 1, 4, 24, 90)]
+    [InlineData("hiatus", 1, 4, 24, null)]
+    [InlineData("ongoing", 8, 4, 24, null)]
+    [InlineData("ongoing", -1, 4, 24, null)]
+    [InlineData("ongoing", 1, 12, 24, null)]
+    [InlineData("ongoing", 1, 2, 26, null)]
+    [InlineData("ongoing", 1, 28, null, null)]
+    public void CoverageSnoozeRequiresFreshConsistentObservedEvidence(
+        string status, int daysAgo, int gap, int? readable, int? expected)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var evidence = System.Text.Json.JsonSerializer.Serialize(new
+        {
+            checkedAt = now.AddDays(-daysAgo), latestAnyLanguageChapter = 28,
+            affectedLanguageSets = new[] { new { latestReadableChapter = readable, chaptersBehind = gap } }
+        });
+        Assert.Equal(expected, IssueProposalEvidence.ConfirmedCoverageSnooze(evidence, status, now));
+    }
+
+    [Theory]
+    [InlineData("current", "leave", null, false, true)]
+    [InlineData("current", "leave", null, true, true)]
+    [InlineData("old", "snooze", null, false, false)]
+    [InlineData("current", "leave", 2, false, true)]
+    [InlineData("current", "leave", 7, false, false)]
+    [InlineData("current", "leave", 2, true, false)]
+    [InlineData("current", "snooze", 10, false, true)]
+    [InlineData("current", "snooze", 10, true, false)]
+    public void DraftEligibilityOnlyDependsOnCurrentIssueEvidenceAndReview(
+        string previousSnapshot, string action, int? reviewedDaysAgo, bool manual, bool blocked)
+    {
+        var now = DateTimeOffset.UtcNow;
+        Assert.Equal(blocked, IssueProposalActions.BlocksNewDraft("current", previousSnapshot, action,
+            reviewedDaysAgo is { } days ? now.AddDays(-days) : null, now, manual));
+    }
+
+    [Theory]
     [InlineData("""{"proposals":[{"number":1,"action":"snooze","days":7,"reason":"Recheck"}]}""", "snooze", false)]
     [InlineData("""[{"number":1,"action":"leave","reason":"Uncertain"}]""", "leave", false)]
     [InlineData("""[{"number":1,"reason":"Recheck"}]""", "leave", true)]

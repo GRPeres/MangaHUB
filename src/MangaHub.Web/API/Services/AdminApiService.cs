@@ -44,7 +44,7 @@ public sealed class AdminApiService(ApiHttpClient api)
         api.SendWithResultAsync<object, ChatGptStatus>(HttpMethod.Post, "/api/admin/issues/chatgpt-test", new { });
     public sealed record ScheduledDraft(Guid Id, string Text, bool Manual = false, string? Action = null,
         int? SnoozeDays = null, string? ReplacementId = null, string? Title = null, string? SourceUrl = null,
-        string? ActionValue = null, string? ActionLanguage = null);
+        string? ActionValue = null, string? ActionLanguage = null, Guid? IssueId = null, bool Stale = false);
     public sealed record ProposalApproval(bool Applied, string? Warning = null);
     public Task<ApiCallResult<ProposalApproval>> ApproveScheduledDraftAsync(Guid id) =>
         api.SendWithResultAsync<object, ProposalApproval>(HttpMethod.Post, $"/api/admin/issues/proposal-schedule/{id}/approve", new { });

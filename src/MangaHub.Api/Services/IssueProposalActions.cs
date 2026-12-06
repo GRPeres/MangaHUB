@@ -222,6 +222,11 @@ public static class IssueProposalActions
 
     public static bool IsActionable(string? action) => action != "leave" && Supports(action, null);
 
+    public static bool BlocksNewDraft(string snapshot, string? previousSnapshot, string? action,
+        DateTimeOffset? reviewedAt, DateTimeOffset now, bool manual) =>
+        snapshot == previousSnapshot && (reviewedAt is null
+            || (!manual && (IsActionable(action) || reviewedAt > now.AddDays(-7))));
+
     public static bool IsCoverCandidate(string value) =>
         value.Length <= 2048 && Uri.TryCreate(value, UriKind.Absolute, out var uri)
         && uri.Scheme == Uri.UriSchemeHttps && uri.HostNameType == UriHostNameType.Dns

@@ -18,8 +18,8 @@ public sealed class IssueProposalSchedule
     public bool ManualBatchRunning { get; set; }
     public bool ManualStopRequested { get; set; }
 
-    public bool CanStart(DateTimeOffset now, bool hasUnreadDrafts) =>
-        Enabled && RunId is null && (NextRunAt is null || NextRunAt <= now) && !hasUnreadDrafts;
+    public bool CanStart(DateTimeOffset now) =>
+        Enabled && RunId is null && (NextRunAt is null || NextRunAt <= now);
 }
 
 public sealed class ScheduledIssueProposal

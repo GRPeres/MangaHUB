@@ -88,6 +88,7 @@ public sealed class ChatGptProposalProvider(IConfiguration configuration, IHttpC
         }
         using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(token));
         var result = new StringBuilder();
+        var evidence = webResearch ? new IssueProposalResearch.Evidence() : null;
         while (await reader.ReadLineAsync(token) is { } line)
         {
             if (!line.StartsWith("data:", StringComparison.Ordinal)) continue;
@@ -95,6 +96,7 @@ public sealed class ChatGptProposalProvider(IConfiguration configuration, IHttpC
             if (!data.StartsWith('{')) continue;
             using var evt = JsonDocument.Parse(data);
             var node = evt.RootElement;
+            evidence?.Observe(node);
             switch (node.GetProperty("type").GetString())
             {
                 case "response.output_text.delta":
@@ -103,7 +105,7 @@ public sealed class ChatGptProposalProvider(IConfiguration configuration, IHttpC
                     break;
                 case "response.completed":
                     if (string.IsNullOrWhiteSpace(result.ToString())) throw new InvalidOperationException("ChatGPT returned no proposal.");
-                    return webResearch ? IssueProposalResearch.AttachSources(node.GetProperty("response"), result.ToString()) : result.ToString();
+                    return evidence?.Complete(node.GetProperty("response"), result.ToString()) ?? result.ToString();
                 case "response.failed":
                 case "response.incomplete":
                 case "error":

@@ -186,11 +186,17 @@ public sealed class AdminController(CurrentUserService currentUsers, AdminServic
         if (user is null) return Unauthorized();
         if (!CurrentUserService.IsAdmin(user)) return Forbid();
         var schedule = await db.IssueProposalSchedules.AsNoTracking().SingleAsync(cancellationToken);
-        var drafts = await db.ScheduledIssueProposals.AsNoTracking().Where(row => row.ReviewedAt == null && row.Text != "")
-            .OrderBy(row => row.Id).Select(row => new { row.Id, row.Text, row.Action, row.SnoozeDays, row.ReplacementId, row.SourceUrl,
-                row.ActionValue, row.ActionLanguage,
-                title = db.AdminIssues.Where(issue => issue.Id == row.IssueId).Select(issue => issue.TitleSnapshot).FirstOrDefault(),
-                manual = row.EvidenceKey.StartsWith("manual:") }).ToListAsync(cancellationToken);
+        var pending = await (from draft in db.ScheduledIssueProposals.AsNoTracking()
+            join issue in db.AdminIssues.AsNoTracking() on draft.IssueId equals (Guid?)issue.Id
+            where draft.ReviewedAt == null && draft.Text != "" && issue.Status == "open"
+            select new { Draft = draft, issue.MetadataJson }).ToListAsync(cancellationToken);
+        var drafts = pending.Select(item => new { item.Draft, Stale = item.Draft.EvidenceSnapshot != IssueProposalActions.Fingerprint(item.MetadataJson) })
+            .GroupBy(item => item.Draft.IssueId)
+            .Select(group => group.OrderBy(item => item.Stale).ThenByDescending(item => IssueProposalActions.IsActionable(item.Draft.Action))
+                .ThenBy(item => item.Draft.Id).First())
+            .Select(item => new { item.Draft.Id, item.Draft.IssueId, item.Draft.Text, item.Draft.Action, item.Draft.SnoozeDays,
+                item.Draft.ReplacementId, item.Draft.SourceUrl, item.Draft.ActionValue, item.Draft.ActionLanguage, item.Stale,
+                manual = item.Draft.EvidenceKey.StartsWith("manual:") });
         return Ok(new { schedule.Enabled, schedule.BatchIntervalMinutes, schedule.RequestIntervalSeconds,
             schedule.GroupSize, schedule.WebResearchEnabled, schedule.NextRunAt, running = schedule.RunId != null || schedule.PendingManualBatch != null, schedule.LastError, drafts,
             manualRunning = schedule.PendingManualBatch != null || (schedule.RunId != null && schedule.ManualBatchRunning),
@@ -212,11 +218,10 @@ public sealed class AdminController(CurrentUserService currentUsers, AdminServic
             return BadRequest("Issue proposals are not configured.");
 
         var payload = System.Text.Json.JsonSerializer.Serialize(batch);
-        var queued = await db.IssueProposalSchedules.Where(row => row.Id == 1 && row.RunId == null && row.PendingManualBatch == null
-                && !db.ScheduledIssueProposals.Any(draft => draft.ReviewedAt == null))
+        var queued = await db.IssueProposalSchedules.Where(row => row.Id == 1 && row.RunId == null && row.PendingManualBatch == null)
             .ExecuteUpdateAsync(update => update.SetProperty(row => row.PendingManualBatch, payload)
                 .SetProperty(row => row.LastError, ""), cancellationToken);
-        if (queued != 1) return Conflict("A proposal batch is already pending or running, or drafts still need review.");
+        if (queued != 1) return Conflict("A proposal batch is already pending or running.");
         return Accepted(new { accepted = true });
     }
 
@@ -465,8 +470,7 @@ public sealed class AdminController(CurrentUserService currentUsers, AdminServic
         var runId = Guid.NewGuid();
         var now = DateTimeOffset.UtcNow;
         var claimed = await db.IssueProposalSchedules.Where(row => row.Id == 1
-                && row.PendingManualBatch == null && (row.RunId == null || row.LeaseUntil <= now)
-                && !db.ScheduledIssueProposals.Any(draft => draft.ReviewedAt == null))
+                && row.PendingManualBatch == null && (row.RunId == null || row.LeaseUntil <= now))
             .ExecuteUpdateAsync(update => update.SetProperty(row => row.RunId, runId)
                 .SetProperty(row => row.LeaseUntil, now.AddSeconds(90)), cancellationToken);
         if (claimed != 1) return Conflict("Another proposal request or scheduled batch is already running.");
@@ -484,6 +488,9 @@ public sealed class AdminController(CurrentUserService currentUsers, AdminServic
                 var issue = await issues.GetDetailsAsync(issueId, timeout.Token);
                 if (issue is null || issue.Status != "open"
                     || issue.Kind is not ("mangadex-release-stalled" or "mangadex-identity-mismatch" or "mangadex-language-coverage")) continue;
+                var snapshot = IssueProposalActions.Fingerprint(issue.MetadataJson);
+                if (await db.ScheduledIssueProposals.AnyAsync(draft => draft.IssueId == issueId
+                    && draft.ReviewedAt == null && draft.EvidenceSnapshot == snapshot, timeout.Token)) continue;
                 var data = IssueProposalEvidence.ReadIssueFacts(issue.MetadataJson);
                 var catalogEvidence = await IssueProposalEvidence.ReadCatalogAsync(db, issue.SubjectId, timeout.Token);
                 research |= (webResearch ?? schedule.WebResearchEnabled) && issue.Kind is "mangadex-release-stalled" or "mangadex-language-coverage";
@@ -494,7 +501,7 @@ public sealed class AdminController(CurrentUserService currentUsers, AdminServic
                     var (match, _) = await issues.RepairMangaDexIdentityAsync(user.Id, issueId, timeout.Token, preview: true, confirmedMalId: mal);
                     candidate = match?.Id;
                 }
-                sources.Add((issueId, IssueProposalActions.Fingerprint(issue.MetadataJson), candidate, mal, issue.Kind));
+                sources.Add((issueId, snapshot, candidate, mal, issue.Kind));
                 packets.Add(new { number = packets.Count + 1, issue.Kind, issue.Title, evidence = data,
                     catalog = catalogEvidence, verifiedReplacementId = candidate });
             }

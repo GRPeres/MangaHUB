@@ -39,7 +39,6 @@ else
                             <MudTooltip Text="@DraftActionLabel">
                                 <span class="mh-proposal-indicator">
                                 <MudIconButton Icon="@Icons.Material.Filled.AutoAwesome" Color="Color.Primary"
-                                               Disabled="@(checkedIssues.Count > 0 && !ProposalCandidates.Any())"
                                                OnClick="OpenProposalScheduleAsync" aria-label="@DraftActionLabel" />
                                 <span class="@(chatGptStatus?.LastVerifiedAt is not null ? "mh-proposal-dot verified" : "mh-proposal-dot")" aria-hidden="true"></span>
                                 </span>
@@ -146,6 +145,12 @@ else
                                                 }
                                                 <MudStack Spacing="0" Class="flex-grow-1" Style="min-width: 0; overflow-wrap: anywhere">
                                                     <MudText Typo="Typo.subtitle1">@item.Title</MudText>
+                                                    @if (canManage && item.Status == "open" && DraftFor(item.Id) is { } proposal)
+                                                    {
+                                                        <MudText Typo="Typo.caption" Color="@(IsActionableDraft(proposal) ? Color.Success : Color.Secondary)">
+                                                            @(proposal.Stale ? "AI draft outdated" : IsActionableDraft(proposal) ? "AI fix ready" : "AI: no safe fix found")
+                                                        </MudText>
+                                                    }
                                                     @if (!string.IsNullOrWhiteSpace(item.Diagnosis))
                                                     {
                                                         <MudText Typo="Typo.body2">@item.Diagnosis</MudText>
@@ -181,7 +186,7 @@ else
             <MudStack Spacing="3" Class="mh-proposal-layout">
                 <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween">
                     <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="1">
-                        <MudText id="proposal-title" Typo="Typo.h6">AI proposals (@(proposalSchedule?.Drafts.Count ?? 0))</MudText>
+                        <MudText id="proposal-title" Typo="Typo.h6">AI proposals</MudText>
                         <MudTooltip Text="@ChatGptStatusLabel">
                             <span role="img" aria-label="@ChatGptStatusLabel" class="@(chatGptStatus?.LastVerifiedAt is not null ? "mh-proposal-status verified" : "mh-proposal-status")"></span>
                         </MudTooltip>
@@ -196,9 +201,13 @@ else
                     </MudStack>
                 </MudStack>
                 <MudStack Spacing="3" Class="mh-proposal-scroll">
-                <section aria-label="Current drafts">
+                <section aria-label="Batch status">
                     <MudStack Spacing="2">
-                        <MudText Typo="Typo.subtitle1">Current drafts</MudText>
+                        <MudText Typo="Typo.subtitle1">Batch status</MudText>
+                        @if (proposalSchedule is { } current)
+                        {
+                            <MudText Typo="Typo.body2">@current.Drafts.Count draft(s) on the Issues list</MudText>
+                        }
                         @if (proposalSchedule?.LastError is { Length: > 0 } runError)
                         {
                             <MudAlert Severity="Severity.Warning" Dense="true">@runError</MudAlert>
@@ -216,94 +225,6 @@ else
                             <MudProgressLinear Indeterminate="true" aria-label="Proposal batch running" />
                             <MudText Typo="Typo.body2">Proposal run in progress</MudText>
                         }
-                        @if (proposalSchedule is { } inbox && inbox.Drafts.Count > 0)
-                        {
-                            <MudText Typo="Typo.body2">New batches wait until all drafts are reviewed.</MudText>
-                    @foreach (var draft in inbox.Drafts)
-                    {
-                        var sections = draft.Text.Split("\n\nResearch sources:\n", 2, StringSplitOptions.None);
-                        <MudPaper @key="draft.Id" Outlined="true" Elevation="0" Class="pa-4">
-                        <MudStack Spacing="2">
-                        <MudStack Row="true" Wrap="Wrap.Wrap" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween">
-                            <MudText Typo="Typo.subtitle1" Style="overflow-wrap: anywhere">@(draft.Title ?? "Issue proposal")</MudText>
-                            <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined">@(draft.Manual ? "Manual" : "Scheduled")</MudChip>
-                        </MudStack>
-                        <MudDivider />
-                        @if (draft.Action is null or "" or "leave")
-                        {
-                            <MudAlert Severity="Severity.Warning" Dense="true">
-                                No fix available in this draft. Leaving it unchanged marks the draft reviewed; it does not resolve the issue.
-                            </MudAlert>
-                        }
-                        @if (draft.Action == "repair_mangadex")
-                        {
-                            <MudText Typo="Typo.body2">Replace MangaDex ID with <strong>@draft.ReplacementId</strong>.</MudText>
-                        }
-                        else if (draft.Action == "snooze")
-                        {
-                            <MudText Typo="Typo.body2">Snooze this issue for <strong>@draft.SnoozeDays days</strong>.</MudText>
-                        }
-                        else if (draft.Action == "mark_hiatus")
-                        {
-                            <MudText Typo="Typo.body2">Set publication status to <strong>On hiatus</strong> and resolve this stalled-release issue.</MudText>
-                            @if (Uri.TryCreate(draft.SourceUrl, UriKind.Absolute, out var hiatusSource) && hiatusSource.Scheme is "https" or "http")
-                            {
-                                <a href="@hiatusSource.AbsoluteUri" target="_blank" rel="noopener noreferrer">Review the hiatus announcement</a>
-                            }
-                        }
-                        else if (AdditionalDraftAction(draft) is { } actionLabel)
-                        {
-                            <MudText Typo="Typo.body2"><strong>@actionLabel</strong></MudText>
-                            @if (draft.Action == "replace_cover" && Uri.TryCreate(draft.ActionValue, UriKind.Absolute, out var imageUrl)
-                                && imageUrl.Scheme == "https")
-                            {
-                                <img class="mh-proposed-cover" src="@imageUrl.AbsoluteUri" alt="Proposed catalog cover"
-                                     loading="lazy" decoding="async" referrerpolicy="no-referrer" />
-                                <a href="@imageUrl.AbsoluteUri" target="_blank" rel="noopener noreferrer">Open proposed cover image</a>
-                            }
-                            @if (Uri.TryCreate(draft.SourceUrl, UriKind.Absolute, out var evidenceSource) && evidenceSource.Scheme is "https" or "http")
-                            {
-                                <a href="@evidenceSource.AbsoluteUri" target="_blank" rel="noopener noreferrer">Review cited evidence</a>
-                            }
-                        }
-                        <MudText Typo="Typo.body2" Style="white-space: pre-wrap; overflow-wrap: anywhere">@sections[0]</MudText>
-                        @if (sections.Length == 2)
-                        {
-                            <MudText Typo="Typo.subtitle2">Research sources</MudText>
-                            @foreach (var link in sections[1].Split('\n', StringSplitOptions.RemoveEmptyEntries))
-                            {
-                                if (Uri.TryCreate(link, UriKind.Absolute, out var source) && source.Scheme is "https" or "http" && string.IsNullOrEmpty(source.UserInfo))
-                                {
-                                    <a href="@source.AbsoluteUri" target="_blank" rel="noopener noreferrer" style="overflow-wrap: anywhere">@source.AbsoluteUri</a>
-                                }
-                                else
-                                {
-                                    <MudText Typo="Typo.caption">@link</MudText>
-                                }
-                            }
-                        }
-                        <MudDivider />
-                        @if (approvalFeedbackId == draft.Id && approvalError is { } approvalFailure)
-                        {
-                            <MudAlert Severity="Severity.Error" Dense="true">@approvalFailure</MudAlert>
-                        }
-                        <MudStack Row="true" Wrap="Wrap.Wrap" Justify="Justify.FlexEnd">
-                            @if (draft.Action is "repair_mangadex" or "snooze" or "mark_hiatus" || AdditionalDraftAction(draft) is not null)
-                            {
-                                <MudButton Color="Color.Primary" Variant="Variant.Filled" Disabled="@scheduleBusy" OnClick="() => ApproveDraftAsync(draft.Id)">
-                                    @(approvingDraftId == draft.Id ? "Applying..." : "Approve and apply")
-                                </MudButton>
-                            }
-                            <MudButton Disabled="@scheduleBusy" OnClick="() => ReviewScheduledDraftAsync(draft.Id)">Leave unchanged</MudButton>
-                        </MudStack>
-                        </MudStack>
-                        </MudPaper>
-                    }
-                        }
-                        else if (!batchRunning && proposalRequestError is null && proposalSchedule?.Running != true)
-                        {
-                            <MudText Typo="Typo.body2">@(scheduleBusy ? "Loading drafts..." : proposalSchedule is null ? "Could not load drafts." : "No drafts awaiting review.")</MudText>
-                        }
                     </MudStack>
                 </section>
                 <MudExpansionPanels>
@@ -318,7 +239,7 @@ else
                 }
                 <MudStack Row="true" Wrap="Wrap.Wrap">
                     <MudButton Color="Color.Primary" Variant="Variant.Filled"
-                               Disabled="@(batchRunning || proposalSchedule?.Running == true || proposalSchedule?.Drafts.Count > 0)"
+                               Disabled="@(batchRunning || proposalSchedule?.Running == true)"
                                OnClick="RunProposalBatchAsync">@(batchRunning ? "Submitting..." : "Start batch")</MudButton>
                     @if (proposalSchedule is { ManualRunning: true } run)
                     {
@@ -346,11 +267,7 @@ else
                                 </MudStack>
                     <MudNumericField T="int" Label="Seconds between requests" @bind-Value="scheduleRequestInterval" Min="1" Max="3600" />
                     <MudNumericField T="int" Label="Issues per request" @bind-Value="scheduleGroupSize" Min="1" Max="10" />
-                    @if (schedule.Drafts.Count > 0)
-                    {
-                        <MudAlert Severity="Severity.Info">Waiting for review before starting another batch.</MudAlert>
-                    }
-                    else if (schedule.Running)
+                    @if (schedule.Running)
                     {
                         <MudText>Batch running</MudText>
                     }
@@ -408,9 +325,101 @@ else
                         }
                     </MudAlert>
                 }
-                @if (canManage && IsOpen && (IsReleaseStallIssue || IsMangaDexIdentityMismatchIssue || IsCoverImageIssue))
+                @if (canManage && IsOpen && DraftFor(selected.Id) is { } draft)
                 {
-                    <MudButton Disabled="@batchRunning" OnClick="SuggestRepairAsync">Draft repair suggestion</MudButton>
+                        var sections = draft.Text.Split("\n\nResearch sources:\n", 2, StringSplitOptions.None);
+                        <MudPaper @key="draft.Id" Outlined="true" Elevation="0" Class="pa-4">
+                        <MudStack Spacing="2">
+                        <MudStack Row="true" Wrap="Wrap.Wrap" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween">
+                            <MudText Typo="Typo.subtitle1" Style="overflow-wrap: anywhere">AI assessment</MudText>
+                            <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined">@(draft.Manual ? "Manual" : "Scheduled")</MudChip>
+                        </MudStack>
+                        <MudDivider />
+                        @if (draft.Stale)
+                        {
+                            <MudAlert Severity="Severity.Warning" Dense="true">The issue changed. This draft can no longer be applied.</MudAlert>
+                        }
+                        else if (draft.Action is null or "" or "leave")
+                        {
+                            <MudAlert Severity="Severity.Warning" Dense="true">
+                                No fix available in this draft. Leaving it unchanged marks the draft reviewed; it does not resolve the issue.
+                            </MudAlert>
+                        }
+                        @if (draft.Action == "repair_mangadex")
+                        {
+                            <MudText Typo="Typo.body2">MangaDex ID: <strong>@(MangaDexIdentityMismatch?.LinkedMangaDexId ?? "Current link")</strong> → <strong>@draft.ReplacementId</strong>.</MudText>
+                        }
+                        else if (draft.Action == "snooze")
+                        {
+                            <MudText Typo="Typo.body2">Snooze this issue for <strong>@draft.SnoozeDays days</strong>.</MudText>
+                        }
+                        else if (draft.Action == "mark_hiatus")
+                        {
+                            <MudText Typo="Typo.body2">Set publication status to <strong>On hiatus</strong> and resolve this stalled-release issue.</MudText>
+                            @if (Uri.TryCreate(draft.SourceUrl, UriKind.Absolute, out var hiatusSource) && hiatusSource.Scheme is "https" or "http")
+                            {
+                                <a href="@hiatusSource.AbsoluteUri" target="_blank" rel="noopener noreferrer">Review the hiatus announcement</a>
+                            }
+                        }
+                        else if (AdditionalDraftAction(draft) is { } actionLabel)
+                        {
+                            <MudText Typo="Typo.body2"><strong>@actionLabel</strong></MudText>
+                            @if (draft.Action == "replace_cover" && Uri.TryCreate(draft.ActionValue, UriKind.Absolute, out var imageUrl)
+                                && imageUrl.Scheme == "https")
+                            {
+                                <img class="mh-proposed-cover" src="@imageUrl.AbsoluteUri" alt="Proposed catalog cover"
+                                     loading="lazy" decoding="async" referrerpolicy="no-referrer" />
+                                <a href="@imageUrl.AbsoluteUri" target="_blank" rel="noopener noreferrer">Open proposed cover image</a>
+                            }
+                            @if (Uri.TryCreate(draft.SourceUrl, UriKind.Absolute, out var evidenceSource) && evidenceSource.Scheme is "https" or "http")
+                            {
+                                <a href="@evidenceSource.AbsoluteUri" target="_blank" rel="noopener noreferrer">Review cited evidence</a>
+                            }
+                        }
+                        <MudText Typo="Typo.body2" Style="white-space: pre-wrap; overflow-wrap: anywhere">@sections[0]</MudText>
+                        @if (sections.Length == 2)
+                        {
+                            <MudText Typo="Typo.subtitle2">Research sources</MudText>
+                            @foreach (var link in sections[1].Split('\n', StringSplitOptions.RemoveEmptyEntries))
+                            {
+                                if (Uri.TryCreate(link, UriKind.Absolute, out var source) && source.Scheme is "https" or "http" && string.IsNullOrEmpty(source.UserInfo))
+                                {
+                                    <a href="@source.AbsoluteUri" target="_blank" rel="noopener noreferrer" style="overflow-wrap: anywhere">@source.AbsoluteUri</a>
+                                }
+                                else
+                                {
+                                    <MudText Typo="Typo.caption">@link</MudText>
+                                }
+                            }
+                        }
+                        <MudDivider />
+                        @if (approvalFeedbackId == draft.Id && approvalError is { } approvalFailure)
+                        {
+                            <MudAlert Severity="Severity.Error" Dense="true">@approvalFailure</MudAlert>
+                        }
+                        <MudStack Row="true" Wrap="Wrap.Wrap" Justify="Justify.FlexEnd">
+                            @if (IsActionableDraft(draft))
+                            {
+                                <MudButton Color="Color.Primary" Variant="Variant.Filled" Disabled="@scheduleBusy" OnClick="() => ApproveDraftAsync(draft.Id)">
+                                    @(approvingDraftId == draft.Id ? "Applying..." : "Approve and apply")
+                                </MudButton>
+                            }
+                            <MudButton Disabled="@scheduleBusy" OnClick="() => ReviewScheduledDraftAsync(draft.Id)">Leave unchanged</MudButton>
+                            @if (draft.Stale)
+                            {
+                                <MudButton Disabled="@(batchRunning || proposalSchedule?.Running == true)" OnClick="SuggestRepairAsync">Draft again</MudButton>
+                            }
+                        </MudStack>
+                        </MudStack>
+                        </MudPaper>
+                }
+                else if (canManage && IsOpen && (IsReleaseStallIssue || IsMangaDexIdentityMismatchIssue || IsCoverImageIssue || IsTranslationCoverageIssue))
+                {
+                    <MudButton Disabled="@(batchRunning || proposalSchedule?.Running == true)" OnClick="SuggestRepairAsync">Draft repair suggestion</MudButton>
+                }
+                @if (canManage && proposalRequestIssueId == selected.Id && proposalRequestError is { } issueDraftError)
+                {
+                    <MudAlert Severity="Severity.Error" Dense="true">@issueDraftError</MudAlert>
                 }
                 @if (IsReleaseStallIssue)
                 {
@@ -787,11 +796,21 @@ else
         scheduleBusy = true;
         try
         {
-            if (await AdminApi.ReviewScheduledDraftAsync(id)) await OpenProposalScheduleAsync();
+            if (await AdminApi.ReviewScheduledDraftAsync(id))
+            {
+                proposalSchedule?.Drafts.RemoveAll(draft => draft.Id == id);
+                await LoadAsync();
+            }
             else Messages.Warning("Could not mark the draft reviewed.");
         }
         finally { scheduleBusy = false; }
     }
+    private AdminApiService.ScheduledDraft? DraftFor(Guid issueId) =>
+        proposalSchedule?.Drafts.FirstOrDefault(draft => draft.IssueId == issueId);
+
+    private static bool IsActionableDraft(AdminApiService.ScheduledDraft draft) => !draft.Stale
+        && (draft.Action is "repair_mangadex" or "snooze" or "mark_hiatus" || AdditionalDraftAction(draft) is not null);
+
     private static string? AdditionalDraftAction(AdminApiService.ScheduledDraft draft) => draft.Action switch
     {
         "replace_cover" => "Replace the catalog cover.",
@@ -830,7 +849,7 @@ else
             else Messages.Success("Proposal applied.");
             await InvokeAsync(StateHasChanged);
             await LoadAsync();
-            await OpenProposalScheduleAsync();
+            if (selected is { } issue) await OpenIssueAsync(issue.Id);
         }
         catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or System.Text.Json.JsonException)
         {
@@ -850,11 +869,11 @@ else
     private int proposalDelay = 5;
     private bool manualWebResearch;
     private string? proposalRequestError;
-    private IEnumerable<AdminIssueListItemResponse> ProposalCandidates => items.Where(item =>
-        checkedIssues.Contains(item.Id) && item.Status == "open"
-        && item.Kind is "mangadex-release-stalled" or "mangadex-identity-mismatch" or "mangadex-language-coverage" or "cover-image");
-
-    private Task RunProposalBatchAsync() => SubmitProposalBatchAsync(checkedIssues.ToArray(), manualWebResearch);
+    private Task RunProposalBatchAsync()
+    {
+        proposalRequestIssueId = null;
+        return SubmitProposalBatchAsync(checkedIssues.ToArray(), manualWebResearch);
+    }
 
     private async Task StopProposalBatchAsync()
     {
@@ -878,7 +897,7 @@ else
         }
         catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or System.Text.Json.JsonException)
         {
-            proposalRequestError = "Could not confirm the request. Refresh Current drafts before retrying.";
+            proposalRequestError = "Could not confirm the request. Refresh batch status before retrying.";
         }
         finally { batchRunning = false; }
     }
@@ -886,10 +905,10 @@ else
     private async Task SuggestRepairAsync()
     {
         if (!canManage || selected is not { } issue) return;
-        CloseIssue();
-        await OpenProposalScheduleAsync();
+        proposalRequestIssueId = issue.Id;
         await SubmitProposalBatchAsync([issue.Id], issue.Kind == "cover-image" || proposalSchedule?.WebResearchEnabled == true);
     }
+    private Guid? proposalRequestIssueId;
     private IssueHealthResponse? health;
     private static string NextIssueAction(AdminIssueListItemResponse item) => item.Status != "open" ? "View issue history" : item.Kind switch
     {
@@ -1262,7 +1281,7 @@ else
             {
                 try
                 {
-                    if (scheduleOpen && !scheduleBusy)
+                    if (!scheduleBusy && (scheduleOpen || proposalSchedule?.Running == true || tick % 6 == 0))
                         proposalSchedule = await AdminApi.GetProposalScheduleAsync();
                     if (tick++ % 12 == 0)
                         chatGptStatus = await AdminApi.GetChatGptStatusAsync();
