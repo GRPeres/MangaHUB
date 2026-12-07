@@ -2,6 +2,7 @@ using MangaHub.Web.API.DTOs;
 using MangaHub.Web.API.Services;
 using Microsoft.AspNetCore.Components;
 using MudBlazor;
+using RecommendationTitle = MangaHub.Core.Dto.RecommendationTitle;
 
 namespace MangaHub.Web.Components.Shelf;
 
@@ -19,7 +20,9 @@ public partial class ShelfAddModal
     private string catalogMessage = "";
     private Severity catalogSeverity = Severity.Info;
     private List<CatalogMangaResponse> catalogResults = [];
-    private CatalogMangaResponse? selectedCatalogManga;
+    private RecommendationTitle? selectedCatalogManga;
+    private bool browseAll;
+    private bool ShowRecommendations => !browseAll && string.IsNullOrWhiteSpace(catalogQuery);
     private int shelfWizardStep = 1;
     private bool IsDoneStatus => string.Equals(readingStatus, "done", StringComparison.OrdinalIgnoreCase);
     private string SuggestedStatusLabel => NormalizeReadingStatus(InitialReadingStatus) switch
@@ -45,7 +48,7 @@ public partial class ShelfAddModal
         .Where(item => !item.IsInMyShelf)
         .ToList();
 
-    protected override async Task OnParametersSetAsync()
+    protected override void OnParametersSet()
     {
         if (Open && !wasOpen)
         {
@@ -54,15 +57,17 @@ public partial class ShelfAddModal
         }
         wasOpen = Open;
 
-        if (Open && catalogResults.Count == 0)
-        {
-            catalogResults = await CatalogApi.GetCatalogAsync(readableOnly: readableOnly);
-        }
     }
 
     private async Task SearchCatalog(string query)
     {
         var searchVersion = ++catalogSearchVersion;
+        if (!Open || (!browseAll && string.IsNullOrWhiteSpace(query)))
+        {
+            catalogMessage = "";
+            isSearchingCatalog = false;
+            return;
+        }
         isSearchingCatalog = true;
         catalogSeverity = Severity.Info;
         catalogMessage = string.IsNullOrWhiteSpace(query) ? "Showing all catalog manga..." : "Searching catalog...";
@@ -92,7 +97,10 @@ public partial class ShelfAddModal
         }
     }
 
-    private void SelectCatalogManga(CatalogMangaResponse item)
+    private void SelectCatalogManga(CatalogMangaResponse item) =>
+        SelectRecommendation(new(item.Id.ToString(), item.Title, item.Authors, item.Category, item.CoverUrl));
+
+    private void SelectRecommendation(RecommendationTitle item)
     {
         selectedCatalogManga = item;
         shelfWizardStep = 2;
@@ -128,7 +136,7 @@ public partial class ShelfAddModal
         }
 
         var request = new AddToShelfRequest(
-            selectedCatalogManga.Id,
+            Guid.Parse(selectedCatalogManga.Key),
             readingStatus,
             readingStatus == "planned" ? "" : currentChapter,
             IsDoneStatus ? score : null,
@@ -144,7 +152,6 @@ public partial class ShelfAddModal
             var created = await ShelfApi.AddToShelfAsync(request);
             catalogSeverity = created is null ? Severity.Error : Severity.Success;
             catalogMessage = created is null ? "Could not add manga to your shelf." : $"Added {created.Title} to your shelf.";
-            catalogResults = await CatalogApi.GetCatalogAsync(catalogQuery, readableOnly: readableOnly);
             if (created is not null)
             {
                 Reset();
@@ -164,6 +171,12 @@ public partial class ShelfAddModal
         await SearchCatalog(catalogQuery);
     }
 
+    private async Task ToggleBrowseAsync()
+    {
+        browseAll = !browseAll;
+        await SearchCatalog(catalogQuery);
+    }
+
     private async Task Close()
     {
         if (isSaving)
@@ -177,6 +190,9 @@ public partial class ShelfAddModal
 
     private void Reset()
     {
+        catalogQuery = "";
+        catalogResults = [];
+        browseAll = false;
         shelfWizardStep = 1;
         selectedCatalogManga = null;
         catalogMessage = "";

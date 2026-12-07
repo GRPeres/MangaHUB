@@ -4,6 +4,7 @@ using MangaHub.Web.API.Services;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Web;
 using MudBlazor;
+using RecommendationTitle = MangaHub.Core.Dto.RecommendationTitle;
 
 namespace MangaHub.Web.Components.Catalog;
 
@@ -15,6 +16,7 @@ public partial class CatalogAddModal
     [Parameter] public bool Open { get; set; }
     [Parameter] public EventCallback<bool> OpenChanged { get; set; }
     [Parameter] public CatalogMangaResponse? Entry { get; set; }
+    [Parameter] public RecommendationTitle? DiscoveryTitle { get; set; }
     [Parameter] public List<SeriesResponse> LocalSeries { get; set; } = [];
     [Parameter] public EventCallback<CatalogMangaResponse> OnSaved { get; set; }
     [Parameter] public EventCallback<CatalogMangaResponse> OnCreatedInBackground { get; set; }
@@ -86,6 +88,21 @@ public partial class CatalogAddModal
         else if (Entry is null && (!wasOpen || loadedEntryId is not null))
         {
             Reset();
+            if (DiscoveryTitle is { } found)
+            {
+                title = found.Title;
+                authors = found.Authors;
+                category = found.Category;
+                description = found.Description;
+                coverUrl = found.CoverUrl;
+                metadataSource = "mangadex";
+                firstPublishYear = found.Year;
+                publishingStatus = found.Status;
+                mediaType = found.Format;
+                mangaDexId = found.MangaDexId;
+                myAnimeListId = found.MyAnimeListId;
+                mangaUpdatesId = found.MangaUpdatesId;
+            }
         }
 
         wasOpen = true;

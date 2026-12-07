@@ -1,6 +1,7 @@
 @page "/catalog"
 @page "/admin/catalog"
 @using MangaHub.Web.API.Services
+@using RecommendationTitle = MangaHub.Core.Dto.RecommendationTitle
 @inject AuthSessionService Auth
 @inject CatalogApiService CatalogApi
 @inject SeriesApiService SeriesApi
@@ -29,6 +30,7 @@
             {
                 <MudMenu Label="Add" StartIcon="@Icons.Material.Filled.AddCircleOutline" Variant="Variant.Filled" Color="Color.Primary">
                     <MudMenuItem Icon="@Icons.Material.Filled.LibraryAdd" OnClick="OpenAddCatalog">Add manga</MudMenuItem>
+                    <MudMenuItem Icon="@Icons.Material.Filled.Explore" OnClick="() => discoveryOpen = true">Find titles</MudMenuItem>
                     <MudMenuItem Icon="@Icons.Material.Filled.UploadFile" OnClick="OpenImportCatalog">Import CSV</MudMenuItem>
                 </MudMenu>
             }
@@ -84,7 +86,21 @@
     }
 </MudStack>
 
-<CatalogAddModal Open="@isCatalogModalOpen" OpenChanged="OnCatalogModalOpenChanged" Entry="@editingEntry" LocalSeries="@localSeries" OnSaved="OnCatalogSaved" OnCreatedInBackground="OnCatalogCreatedInBackground" />
+<CatalogAddModal Open="@isCatalogModalOpen" OpenChanged="OnCatalogModalOpenChanged" Entry="@editingEntry" DiscoveryTitle="@discoveryTitle" LocalSeries="@localSeries" OnSaved="OnCatalogSaved" OnCreatedInBackground="OnCatalogCreatedInBackground" />
+@if (discoveryOpen && CanManageCatalog)
+{
+    <div class="mh-modal-backdrop" @onclick="() => discoveryOpen = false">
+        <section class="mh-modal" role="dialog" aria-modal="true" aria-labelledby="catalog-discovery-title" @onclick:stopPropagation="true">
+            <MudStack Spacing="2">
+                <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween">
+                    <MudText id="catalog-discovery-title" Typo="Typo.h5">Find titles</MudText>
+                    <MudIconButton Icon="@Icons.Material.Filled.Close" OnClick="() => discoveryOpen = false" aria-label="Close discovery" />
+                </MudStack>
+                <RecommendationList Discover="true" OnChoose="ChooseDiscoveryTitle" />
+            </MudStack>
+        </section>
+    </div>
+}
 <CatalogImportModal Open="@isImportCatalogOpen" OpenChanged="OnImportCatalogOpenChanged" OnImported="LoadCatalog" />
 <CatalogCacheModal Entry="@cacheEntry" Language="@selectedLanguage" OnClosed="CloseCache" OnChanged="LoadCatalog" />
 
@@ -336,12 +352,22 @@
 
     private async Task OpenAddCatalog()
     {
+        discoveryTitle = null;
         editingEntry = null;
         isCatalogModalOpen = true;
         if (!hasLoadedLocalSeries)
         {
             await LoadLocalSeriesAsync();
         }
+    }
+    private bool discoveryOpen;
+    private RecommendationTitle? discoveryTitle;
+    private void ChooseDiscoveryTitle(RecommendationTitle title)
+    {
+        discoveryOpen = false;
+        editingEntry = null;
+        discoveryTitle = title;
+        isCatalogModalOpen = true;
     }
     private void OpenImportCatalog() => isImportCatalogOpen = true;
     private void OpenFilters() => filtersOpen = true;
@@ -357,6 +383,7 @@
         if (!open)
         {
             editingEntry = null;
+            discoveryTitle = null;
         }
     }
     private void OnImportCatalogOpenChanged(bool open) => isImportCatalogOpen = open;

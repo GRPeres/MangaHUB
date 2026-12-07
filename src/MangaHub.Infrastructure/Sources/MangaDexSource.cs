@@ -1,4 +1,5 @@
 using System.Text.Json;
+using MangaHub.Core.Dto;
 using MangaHub.Core.Services;
 using MangaHub.Core.Sources;
 using Microsoft.Extensions.Caching.Memory;
@@ -9,6 +10,75 @@ namespace MangaHub.Infrastructure.Sources;
 public sealed class MangaDexSource(HttpClient httpClient, IOptions<MangaHubOptions> options, IMemoryCache cache) : IMangaSource, IMangaDexCatalogLookup
 {
     public string Name => "mangadex";
+
+    public async Task<IReadOnlyList<(RecommendationTitle Title, RecommendationFeatures Features)>> DiscoverAsync(
+        IReadOnlyCollection<string> genres, IReadOnlyCollection<string> seedTags, CancellationToken token)
+    {
+        if (!options.Value.MangaDexEnabled) return [];
+        var query = "/manga?limit=100&order[followedCount]=desc&includes[]=cover_art&includes[]=author";
+        if (genres.Count > 0 || seedTags.Count > 0)
+        {
+            var tags = await cache.GetOrCreateAsync("mangadex:discovery:tags", async entry =>
+            {
+                entry.AbsoluteExpirationRelativeToNow = TimeSpan.FromDays(1);
+                using var list = JsonDocument.Parse(await httpClient.GetStringAsync("/manga/tag", token));
+                return list.RootElement.GetProperty("data").EnumerateArray()
+                    .Select(tag => (Id: ReadString(tag, "id"), Name: ReadLocalized(tag.GetProperty("attributes").GetProperty("name"))))
+                    .ToLookup(tag => tag.Name, tag => tag.Id, StringComparer.OrdinalIgnoreCase);
+            });
+            var names = genres.Count > 0 ? genres : seedTags;
+            var ids = names.SelectMany(name => tags![name]).Distinct().Take(8);
+            query += "&includedTagsMode=" + (genres.Count > 0 ? "AND" : "OR")
+                + string.Concat(ids.Select(id => "&includedTags[]=" + Uri.EscapeDataString(id)));
+        }
+
+        return (await cache.GetOrCreateAsync("mangadex:discovery:" + query, async entry =>
+        {
+            entry.AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(30);
+            using var list = JsonDocument.Parse(await httpClient.GetStringAsync(query, token));
+            return list.RootElement.GetProperty("data").EnumerateArray().Select(item =>
+            {
+                var id = ReadString(item, "id");
+                var data = item.GetProperty("attributes");
+                var tags = data.GetProperty("tags").EnumerateArray().Select(tag => tag.GetProperty("attributes")).ToArray();
+                string[] Tags(string group) => tags.Where(tag => ReadString(tag, "group") == group)
+                    .Select(tag => ReadLocalized(tag.GetProperty("name"))).ToArray();
+                var creators = item.GetProperty("relationships").EnumerateArray()
+                    .Where(rel => ReadString(rel, "type") == "author" && rel.TryGetProperty("attributes", out var attr)
+                        && attr.ValueKind == JsonValueKind.Object)
+                    .Select(rel => ReadString(rel.GetProperty("attributes"), "name")).Where(name => name.Length > 0).ToArray();
+                var format = ReadString(data, "originalLanguage") switch
+                {
+                    "ja" => CatalogMediaFormat.Manga, "ko" => CatalogMediaFormat.Manhwa,
+                    "zh" or "zh-hk" => CatalogMediaFormat.Manhua, _ => CatalogMediaFormat.Unspecified
+                };
+                var features = new RecommendationFeatures(creators, Tags("genre"), Tags("theme"), format);
+                var hasLinks = data.TryGetProperty("links", out var links) && links.ValueKind == JsonValueKind.Object;
+                return (new RecommendationTitle(id, ReadLocalized(data.GetProperty("title")), string.Join(", ", creators),
+                    string.Join(", ", features.Genres), ReadCoverUrl(item, id), id,
+                    hasLinks ? ReadString(links, "mal") : "", hasLinks ? ReadString(links, "mu") : "",
+                    data.TryGetProperty("description", out var description) ? ReadLocalized(description) : "",
+                    ReadInt(data, "year"), CatalogMediaFormats.ToCode(format), ReadString(data, "status")), features);
+            }).Where(result => Guid.TryParse(result.Item1.Key, out _) && !string.IsNullOrWhiteSpace(result.Item1.Title)).ToArray();
+        })) ?? [];
+    }
+
+    public async Task<string?> CheckDiscoveryLanguageAsync(Guid id, IReadOnlyList<string> languages, CancellationToken token)
+    {
+        if (!options.Value.MangaDexEnabled) return null;
+        var query = $"/manga/{id:D}/feed?limit=10&includeExternalUrl=0&includeEmptyPages=0&includeFuturePublishAt=0"
+            + string.Concat(languages.Select(language => "&translatedLanguage[]=" + Uri.EscapeDataString(language)));
+        return await cache.GetOrCreateAsync("mangadex:discovery:availability:" + query, async entry =>
+        {
+            entry.AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(30);
+            using var document = JsonDocument.Parse(await httpClient.GetStringAsync(query, token));
+            var available = document.RootElement.GetProperty("data").EnumerateArray()
+                .Select(item => item.GetProperty("attributes"))
+                .Where(chapter => ReadInt(chapter, "pages") > 0 && ReadString(chapter, "externalUrl").Length == 0)
+                .Select(chapter => ReadString(chapter, "translatedLanguage")).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            return languages.FirstOrDefault(available.Contains);
+        });
+    }
 
     public async Task<IReadOnlyList<MangaSearchResult>> SearchAsync(string query, CancellationToken cancellationToken)
     {

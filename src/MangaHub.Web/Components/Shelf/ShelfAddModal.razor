@@ -37,7 +37,15 @@
 
                 @if (shelfWizardStep == 1)
                 {
-                    @if (AvailableCatalogResults.Count == 0)
+                    @if (string.IsNullOrWhiteSpace(catalogQuery))
+                    {
+                        <MudButton Size="Size.Small" OnClick="ToggleBrowseAsync">@(browseAll ? "Show recommendations" : "Browse all catalog manga")</MudButton>
+                    }
+                    @if (ShowRecommendations)
+                    {
+                        <RecommendationList ReadableOnly="@readableOnly" OnChoose="SelectRecommendation" />
+                    }
+                    else if (!isSearchingCatalog && AvailableCatalogResults.Count == 0)
                     {
                         <MudAlert Severity="Severity.Info" Variant="Variant.Outlined">
                             @(catalogResults.Count == 0
@@ -45,7 +53,7 @@
                                 : "Every matching catalog manga is already in your shelf.")
                         </MudAlert>
                     }
-                    else
+                    else if (!isSearchingCatalog)
                     {
                         <MudGrid Spacing="3">
                             @foreach (var item in AvailableCatalogResults)

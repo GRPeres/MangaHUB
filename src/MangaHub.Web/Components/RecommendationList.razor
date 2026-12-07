@@ -1,0 +1,155 @@
+@using MangaHub.Core.Dto
+@inject CatalogApiService CatalogApi
+@implements IDisposable
+
+<MudStack Spacing="2">
+    <MudText Typo="Typo.h6">@(Discover ? "Popular on MangaDex" : "Recommended for you")</MudText>
+    <div class="mh-recommendation-filters">
+        <MudAutocomplete T="RecommendationSeedOption" Label="Based on a title" Value="@seed"
+                         ValueChanged="ChangeSeedAsync" Clearable="true" SearchFunc="SearchSeeds"
+                         ToStringFunc="@(item => item?.Title ?? "")" Variant="Variant.Outlined" Dense="true" />
+        <MudTextField T="string" Label="Genres (comma-separated)" @bind-Value="genres"
+                      MaxLength="240" Variant="Variant.Outlined" Margin="Margin.Dense" />
+        <MudIconButton Icon="@Icons.Material.Filled.FilterList" aria-label="Apply recommendation filters"
+                       title="Apply filters" Disabled="@loading" OnClick="LoadAsync" />
+    </div>
+    @if (loading)
+    {
+        <MudProgressLinear Indeterminate="true" aria-label="Loading recommendations" />
+    }
+    @if (failed)
+    {
+        <MudAlert Severity="Severity.Warning">Recommendations could not be loaded.</MudAlert>
+    }
+    else if (!loading && picks.Count == 0)
+    {
+        <MudText Typo="Typo.body2">No recommendations match these filters.</MudText>
+    }
+    <div class="mh-recommendation-list">
+        @foreach (var pick in picks)
+        {
+            var title = pick.Title;
+            <MudPaper Outlined="true" Elevation="0" Class="mh-recommendation-item" @key="title.Key">
+                @if (!string.IsNullOrWhiteSpace(title.CoverUrl))
+                {
+                    <img src="@title.CoverUrl" alt="" loading="lazy" width="48" height="64" />
+                }
+                <div class="mh-recommendation-copy">
+                    <MudText Typo="Typo.subtitle2">@title.Title</MudText>
+                    <MudText Typo="Typo.body2" Color="Color.Secondary">@Reason(pick)</MudText>
+                    @if (pick.PossibleDuplicate)
+                    {
+                        <MudText Typo="Typo.caption" Color="Color.Warning">Possible duplicate title</MudText>
+                    }
+                    @if (Discover)
+                    {
+                        <MudText Typo="Typo.caption">@Availability(title.Key)</MudText>
+                    }
+                </div>
+                @if (Discover && !checkedTitles.ContainsKey(title.Key))
+                {
+                    <MudIconButton Icon="@Icons.Material.Filled.FactCheck" aria-label="Check reading availability"
+                                   title="Check reading availability" Disabled="@checking.Contains(title.Key)"
+                                   OnClick="() => CheckAsync(title.Key, version)" />
+                }
+                <MudIconButton Icon="@Icons.Material.Filled.Add" Color="Color.Primary"
+                               aria-label="@(Discover ? $"Add {title.Title} to Catalog" : $"Choose {title.Title}")"
+                               title="@(Discover ? "Add to Catalog" : "Choose")" OnClick="() => OnChoose.InvokeAsync(title)" />
+            </MudPaper>
+        }
+    </div>
+</MudStack>
+
+@code {
+    [Parameter] public bool Discover { get; set; }
+    [Parameter] public bool ReadableOnly { get; set; } = true;
+    [Parameter] public EventCallback<RecommendationTitle> OnChoose { get; set; }
+    private RecommendationSeedOption? seed;
+    private string genres = "";
+    private IReadOnlyList<RecommendationSeedOption> seeds = [];
+    private IReadOnlyList<RecommendationPick> picks = [];
+    private readonly Dictionary<string, string?> checkedTitles = new();
+    private readonly HashSet<string> checking = [];
+    private readonly CancellationTokenSource lifetime = new();
+    private bool? lastReadableOnly;
+    private bool loading;
+    private bool failed;
+    private int version;
+
+    protected override Task OnParametersSetAsync()
+    {
+        if (lastReadableOnly == ReadableOnly) return Task.CompletedTask;
+        lastReadableOnly = ReadableOnly;
+        return LoadAsync();
+    }
+
+    private Task<IEnumerable<RecommendationSeedOption>> SearchSeeds(string? query, CancellationToken token) =>
+        Task.FromResult(seeds.Where(item => string.IsNullOrWhiteSpace(query)
+            || item.Title.Contains(query, StringComparison.OrdinalIgnoreCase)).Take(20));
+
+    private Task ChangeSeedAsync(RecommendationSeedOption? value)
+    {
+        seed = value;
+        return LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        var request = ++version;
+        loading = true;
+        failed = false;
+        checking.Clear();
+        checkedTitles.Clear();
+        picks = [];
+        RecommendationResponse? result;
+        try { result = await CatalogApi.GetRecommendationsAsync(Discover, ReadableOnly, seed?.Id, genres, lifetime.Token); }
+        catch (OperationCanceledException) when (request != version) { return; }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or System.Text.Json.JsonException) { result = null; }
+        if (request != version) return;
+        loading = false;
+        failed = result is null;
+        if (result is null) return;
+        seeds = result.Seeds;
+        picks = result.Picks;
+        if (!Discover) return;
+        StateHasChanged();
+        foreach (var pick in picks.Take(3))
+        {
+            if (request != version) break;
+            await CheckAsync(pick.Title.Key, request);
+            if (request == version) StateHasChanged();
+        }
+    }
+
+    private async Task CheckAsync(string key, int request)
+    {
+        if (checkedTitles.ContainsKey(key) || !Guid.TryParse(key, out var id) || !checking.Add(key)) return;
+        CatalogApiService.DiscoveryAvailability? result;
+        try { result = await CatalogApi.CheckDiscoveryAvailabilityAsync(id, lifetime.Token); }
+        catch (OperationCanceledException) when (request != version) { return; }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or System.Text.Json.JsonException) { result = null; }
+        if (request != version) return;
+        checking.Remove(key);
+        if (result is not null) checkedTitles[key] = result.Language;
+    }
+
+    private string Availability(string key) => checkedTitles.TryGetValue(key, out var language)
+        ? language is null ? "No preferred-language chapters found" : $"{language.ToUpperInvariant()} chapters verified"
+        : checking.Contains(key) ? "Checking chapters..." : "Availability not checked";
+
+    private static string Reason(RecommendationPick pick) => pick.Reason switch
+    {
+        RecommendationReason.SimilarReading => $"Similar to {pick.RelatedTitle}",
+        RecommendationReason.Popular => "Popular pick",
+        RecommendationReason.PreferredLanguage => $"{pick.Title.Language?.ToUpperInvariant()} chapters available",
+        RecommendationReason.ExternalReader => "External reader available",
+        _ => "Something different"
+    };
+
+    public void Dispose()
+    {
+        version++;
+        lifetime.Cancel();
+        lifetime.Dispose();
+    }
+}

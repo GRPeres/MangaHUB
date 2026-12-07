@@ -1,9 +1,20 @@
 using MangaHub.Web.Services;
+using RecommendationResponse = MangaHub.Core.Dto.RecommendationResponse;
 
 namespace MangaHub.Web.API.Services;
 
 public sealed class CatalogApiService(ApiHttpClient api, AppRefreshService refreshes)
 {
+    public Task<RecommendationResponse?> GetRecommendationsAsync(bool discover, bool readableOnly,
+        Guid? basedOn, string genres, CancellationToken cancellationToken) =>
+        api.GetAsync<RecommendationResponse>($"/api/recommendations?discover={discover}&readableOnly={readableOnly}&genres={Uri.EscapeDataString(genres)}"
+            + (basedOn.HasValue ? $"&basedOn={basedOn:D}" : ""), cancellationToken);
+
+    public sealed record DiscoveryAvailability(string? Language);
+
+    public Task<DiscoveryAvailability?> CheckDiscoveryAvailabilityAsync(Guid id, CancellationToken cancellationToken) =>
+        api.GetAsync<DiscoveryAvailability>($"/api/recommendations/availability/{id:D}", cancellationToken);
+
     public async Task<List<CatalogMangaResponse>> GetCatalogAsync(string? queryText = null, string? language = null, int offset = 0, int limit = 500, bool readableOnly = false)
     {
         var queryParts = new List<string>();
