@@ -1,7 +1,7 @@
 namespace MangaHub.Core.Services;
 
 public enum RecommendationScope { Shelf, CatalogDiscovery }
-public enum RecommendationAvailability { Unknown, Unavailable, ExternalReader, PreferredLanguage }
+public enum RecommendationAvailability { Unknown, Unavailable, ExternalReader, PreferredLanguage, ReportedPreferredLanguage }
 public enum RecommendationReason { SimilarReading, Popular, PreferredLanguage, ExternalReader, Explore }
 
 public sealed record RecommendationFeatures(
@@ -96,6 +96,7 @@ public static class MangaRecommendations
             {
                 RecommendationAvailability.PreferredLanguage => 1,
                 RecommendationAvailability.ExternalReader => .85,
+                RecommendationAvailability.ReportedPreferredLanguage => .65,
                 RecommendationAvailability.Unavailable => 0,
                 _ => .5
             };

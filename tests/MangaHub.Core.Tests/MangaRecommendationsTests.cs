@@ -139,7 +139,7 @@ public sealed class MangaRecommendationsTests
         var candidates = Enum.GetValues<RecommendationAvailability>()
             .Select(value => new RecommendationCandidate(value.ToString(), value.ToString(), Empty, true, Availability: value));
         var results = MangaRecommendations.Rank(RecommendationScope.Shelf, candidates, [], 10);
-        Assert.Equal(new[] { 1, .85, .5, 0 }, results.Select(result => result.Readability));
+        Assert.Equal(new[] { 1, .85, .65, .5, 0 }, results.Select(result => result.Readability));
     }
 
     [Fact]

@@ -15,6 +15,7 @@ public sealed class MangaUser
     public string GoogleSubject { get; set; } = "";
     public string Role { get; set; } = "user";
     public string PreferredLanguage { get; set; } = "en";
+    public bool ShareCatalogRecommendationTaste { get; set; }
     public bool UsageAnalyticsEnabled { get; set; }
     public bool AutoDeleteReadNotifications { get; set; } = true;
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;

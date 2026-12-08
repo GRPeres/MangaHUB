@@ -12,10 +12,10 @@ public sealed class MangaDexSource(HttpClient httpClient, IOptions<MangaHubOptio
     public string Name => "mangadex";
 
     public async Task<IReadOnlyList<(RecommendationTitle Title, RecommendationFeatures Features)>> DiscoverAsync(
-        IReadOnlyCollection<string> genres, IReadOnlyCollection<string> seedTags, CancellationToken token)
+        IReadOnlyCollection<string> genres, IReadOnlyCollection<string> seedTags, CancellationToken token, int limit = 100)
     {
         if (!options.Value.MangaDexEnabled) return [];
-        var query = "/manga?limit=100&order[followedCount]=desc&includes[]=cover_art&includes[]=author";
+        var query = $"/manga?limit={Math.Clamp(limit, 1, 100)}&order[followedCount]=desc&includes[]=cover_art&includes[]=author";
         if (genres.Count > 0 || seedTags.Count > 0)
         {
             var tags = await cache.GetOrCreateAsync("mangadex:discovery:tags", async entry =>
@@ -27,7 +27,7 @@ public sealed class MangaDexSource(HttpClient httpClient, IOptions<MangaHubOptio
                     .ToLookup(tag => tag.Name, tag => tag.Id, StringComparer.OrdinalIgnoreCase);
             });
             var names = genres.Count > 0 ? genres : seedTags;
-            var ids = names.SelectMany(name => tags![name]).Distinct().Take(8);
+            var ids = names.SelectMany(name => tags![name]).Distinct().Order(StringComparer.Ordinal).Take(8);
             query += "&includedTagsMode=" + (genres.Count > 0 ? "AND" : "OR")
                 + string.Concat(ids.Select(id => "&includedTags[]=" + Uri.EscapeDataString(id)));
         }
@@ -58,7 +58,11 @@ public sealed class MangaDexSource(HttpClient httpClient, IOptions<MangaHubOptio
                     string.Join(", ", features.Genres), ReadCoverUrl(item, id), id,
                     hasLinks ? ReadString(links, "mal") : "", hasLinks ? ReadString(links, "mu") : "",
                     data.TryGetProperty("description", out var description) ? ReadLocalized(description) : "",
-                    ReadInt(data, "year"), CatalogMediaFormats.ToCode(format), ReadString(data, "status")), features);
+                    ReadInt(data, "year"), CatalogMediaFormats.ToCode(format), ReadString(data, "status"),
+                    ReportedLanguages: data.TryGetProperty("availableTranslatedLanguages", out var languages)
+                        && languages.ValueKind == JsonValueKind.Array ? languages.EnumerateArray()
+                            .Where(language => language.ValueKind == JsonValueKind.String)
+                            .Select(language => language.GetString()!).ToArray() : []), features);
             }).Where(result => Guid.TryParse(result.Item1.Key, out _) && !string.IsNullOrWhiteSpace(result.Item1.Title)).ToArray();
         })) ?? [];
     }

@@ -16,6 +16,7 @@ public sealed class DatabaseInitializer(MangaHubDbContext db)
         await db.Database.ExecuteSqlRawAsync("""
             ALTER TABLE users ADD COLUMN IF NOT EXISTS "Role" character varying(40) NOT NULL DEFAULT 'user';
             ALTER TABLE users ADD COLUMN IF NOT EXISTS "PreferredLanguage" character varying(128) NOT NULL DEFAULT 'en';
+            ALTER TABLE users ADD COLUMN IF NOT EXISTS "ShareCatalogRecommendationTaste" boolean NOT NULL DEFAULT false;
             ALTER TABLE users ADD COLUMN IF NOT EXISTS "Email" character varying(320) NOT NULL DEFAULT '';
             ALTER TABLE users ADD COLUMN IF NOT EXISTS "PendingEmail" character varying(320) NOT NULL DEFAULT '';
             ALTER TABLE users ADD COLUMN IF NOT EXISTS "EmailConfirmedAt" timestamp with time zone NULL;

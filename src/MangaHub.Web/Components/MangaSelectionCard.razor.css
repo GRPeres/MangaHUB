@@ -1,0 +1,125 @@
+.mh-selection-card {
+    display: grid;
+    grid-template-columns: clamp(7rem, 29%, 10rem) minmax(0, 1fr);
+    align-items: start;
+    gap: .75rem;
+    min-width: 0;
+    padding: .65rem;
+    background: var(--mud-palette-surface);
+    border: 1px solid var(--mud-palette-divider);
+    border-radius: 8px;
+}
+
+.mh-selection-cover {
+    display: grid;
+    place-items: center;
+    aspect-ratio: 2 / 3;
+    min-width: 0;
+    overflow: hidden;
+    border-radius: 5px;
+    color: var(--mud-palette-text-secondary);
+    background: var(--mud-palette-background);
+}
+
+.mh-selection-cover img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    object-fit: contain;
+}
+
+.mh-selection-body {
+    display: flex;
+    flex-direction: column;
+    align-self: stretch;
+    justify-content: space-between;
+    gap: .65rem;
+    min-width: 0;
+    padding: .3rem .2rem .1rem 0;
+    overflow-wrap: anywhere;
+}
+
+.mh-selection-copy {
+    display: grid;
+    gap: .35rem;
+}
+
+.mh-selection-title {
+    font-size: 1.1rem;
+    font-weight: 700;
+    line-height: 1.3;
+    letter-spacing: 0;
+}
+
+.mh-selection-subtitle, .mh-selection-detail, .mh-selection-synopsis {
+    font-size: .8rem;
+    line-height: 1.4;
+    letter-spacing: 0;
+}
+
+.mh-selection-synopsis {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 4;
+    overflow: hidden;
+    margin-block: .15rem;
+}
+
+.mh-selection-metadata {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .25rem .65rem;
+    color: var(--mud-palette-text-secondary);
+    font-size: .75rem;
+    text-transform: capitalize;
+}
+
+.mh-selection-subtitle {
+    color: var(--mud-palette-text-secondary);
+}
+
+.mh-selection-footer, .mh-selection-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: .35rem;
+}
+
+.mh-selection-actions {
+    justify-content: end;
+    margin-inline-start: auto;
+}
+
+.mh-selection-genre {
+    min-width: 0;
+    max-width: 100%;
+    padding: .2rem .5rem;
+    border-radius: 1rem;
+    border: 1px solid var(--mud-palette-divider);
+    color: var(--mud-palette-text-secondary);
+    font-size: .72rem;
+    line-height: 1.25;
+}
+
+.mh-selection-actions ::deep .mud-icon-button {
+    width: 40px;
+    height: 40px;
+    padding: 0;
+}
+
+@media (max-width: 600px) {
+    .mh-selection-card {
+        grid-template-columns: clamp(5.5rem, 36%, 7rem) minmax(0, 1fr);
+        gap: .55rem;
+        padding: .45rem;
+    }
+
+    .mh-selection-title {
+        font-size: .96rem;
+    }
+
+    .mh-selection-synopsis {
+        -webkit-line-clamp: 3;
+    }
+}

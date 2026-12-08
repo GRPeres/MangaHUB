@@ -39,27 +39,13 @@
                                         {
                                             @foreach (var item in metadataResults.Take(5))
                                             {
-                                                <MudButton Variant="Variant.Text"
-                                                           Color="Color.Inherit"
-                                                           FullWidth="true"
-                                                           Class="justify-start text-left"
-                                                           Disabled="@isMatchingMangaDex"
-                                                           OnClick="() => ApplyMetadata(item)">
-                                                    <MudStack Row="true" Spacing="1" AlignItems="AlignItems.Center" Class="w-100">
-                                                        @if (!string.IsNullOrWhiteSpace(item.CoverUrl))
-                                                        {
-                                                            <img src="@item.CoverUrl" alt="@($"{item.Title} cover")" class="mh-suggestion-cover" />
-                                                        }
-                                                        <MudStack Spacing="0" Class="flex-grow-1 overflow-hidden">
-                                                            <MudText Typo="Typo.body2" Class="text-truncate">@item.Title</MudText>
-                                                            <MudText Typo="Typo.caption" Color="Color.Secondary" Class="text-truncate">@item.Authors @string.Join(" · ", item.LinkedSources ?? [item.Source])</MudText>
-                                                            @if (GetAlternateTitles(item).Count > 0)
-                                                            {
-                                                                <MudText Typo="Typo.caption" Color="Color.Primary" Class="mh-suggestion-alternate-titles" title="@string.Join(" · ", GetAlternateTitles(item))">Also known as: @string.Join(" · ", GetAlternateTitles(item).Take(2))</MudText>
-                                                            }
-                                                        </MudStack>
-                                                    </MudStack>
-                                                </MudButton>
+                                                var alternate = GetAlternateTitles(item);
+                                                <MangaSelectionCard Title="@item.Title" CoverUrl="@item.CoverUrl" Subtitle="@item.Authors"
+                                                    Category="@item.Category" Synopsis="@item.Description" Year="@item.FirstPublishYear"
+                                                    Format="@item.MediaType" PublishingStatus="@item.PublishingStatus" ChapterCount="@item.ChapterCount"
+                                                    Status="@string.Join(" / ", item.LinkedSources ?? [item.Source])"
+                                                    Detail="@(alternate.Count > 0 ? $"Also known as: {string.Join(" / ", alternate.Take(2))}" : null)"
+                                                    ActionLabel="Use metadata" Disabled="@isMatchingMangaDex" OnChoose="() => ApplyMetadata(item)" />
                                             }
 
                                         }

@@ -1,0 +1,49 @@
+@inject CatalogApiService CatalogApi
+@inject MessageService Messages
+
+<MudPaper Class="pa-4" Elevation="0" Outlined="true">
+    <MudStack Spacing="2">
+        <MudText Typo="Typo.h6">Catalog discovery</MudText>
+        <MudText Typo="Typo.body2" Color="Color.Secondary">Share interests from your completed and highly rated manga and your preferred languages. Admins see only interests and languages shared by at least three readers.</MudText>
+        <MudSwitch T="bool" Value="@enabled" ValueChanged="SetAsync" Disabled="@(busy || !loaded)"
+                   Color="Color.Primary" Label="Contribute to catalog recommendations" />
+        @if (!busy && !loaded)
+        {
+            <MudButton OnClick="OnInitializedAsync">Retry</MudButton>
+        }
+    </MudStack>
+</MudPaper>
+
+@code {
+    private bool enabled;
+    private bool loaded;
+    private bool busy;
+
+    protected override async Task OnInitializedAsync()
+    {
+        busy = true;
+        try
+        {
+            if (await CatalogApi.GetTastePreferenceAsync() is { } result)
+            {
+                enabled = result.Enabled;
+                loaded = true;
+            }
+        }
+        catch (HttpRequestException) { }
+        finally { busy = false; }
+    }
+
+    private async Task SetAsync(bool value)
+    {
+        if (busy) return;
+        busy = true;
+        try
+        {
+            if (await CatalogApi.SetTastePreferenceAsync(value) is { } result) enabled = result.Enabled;
+            else Messages.Warning("Could not save your catalog discovery preference.");
+        }
+        catch (HttpRequestException) { Messages.Warning("Could not save your catalog discovery preference."); }
+        finally { busy = false; }
+    }
+}

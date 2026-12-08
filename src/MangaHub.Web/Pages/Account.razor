@@ -85,6 +85,10 @@
 
         @if (IsOtherSection)
         {
+            @if (currentUser is { Role: not "test" })
+            {
+                <CatalogTastePreferencePanel />
+            }
             <MudPaper Class="pa-4" Elevation="0" Outlined="true">
                 <MudStack Spacing="2">
                     <MudText Typo="Typo.h2">Private usage insights</MudText>

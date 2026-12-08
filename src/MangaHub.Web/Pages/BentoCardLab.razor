@@ -33,6 +33,19 @@
     else
     {
         <MudStack Spacing="2">
+            <MudText Typo="Typo.h2">Picker cards</MudText>
+            <MangaSelectionGrid>
+                @foreach (var entry in CatalogEntries)
+                {
+                    <MangaSelectionCard @key="entry.Id" Title="@entry.Title" CoverUrl="@entry.CoverUrl"
+                                        Subtitle="@entry.Authors" Synopsis="@entry.Description" Category="@entry.Category"
+                                        Year="@entry.FirstPublishYear" Format="@entry.MediaType"
+                                        PublishingStatus="@entry.PublishingStatus" ChapterCount="@entry.ChapterCount"
+                                        Detail="Similar to a title on your shelf" OnChoose="() => NoopCatalogEdit(entry)" />
+                }
+            </MangaSelectionGrid>
+        </MudStack>
+        <MudStack Spacing="2">
             <MudText Typo="Typo.h2">Shelf cards</MudText>
             @foreach (var entry in ShelfEntries)
             {

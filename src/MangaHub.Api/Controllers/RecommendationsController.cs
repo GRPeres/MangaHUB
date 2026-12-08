@@ -15,17 +15,19 @@ public sealed class RecommendationsController(CurrentUserService currentUsers, M
 {
     [HttpGet]
     public async Task<IActionResult> Get(bool discover = false, bool readableOnly = true, Guid? basedOn = null,
-        string? genres = null, CancellationToken cancellationToken = default)
+        string? genres = null, bool forReaders = false, CancellationToken cancellationToken = default)
     {
         var user = await currentUsers.GetCurrentUserAsync(Request, cancellationToken);
         if (user is null) return Unauthorized();
-        if (discover && !CurrentUserService.IsAdmin(user)) return StatusCode(403);
+        if ((discover || forReaders) && !CurrentUserService.IsAdmin(user)) return StatusCode(403);
+        if (forReaders && (!discover || basedOn is not null)) return BadRequest("Shared reader tastes are a separate discovery mode.");
         if (genres?.Length > 240) return BadRequest("Genre filter is too long.");
         var selectedGenres = Split(genres ?? "").Take(8).ToArray();
         var languages = LanguagePreferences.Parse(user.PreferredLanguage).ToArray();
         var catalog = await db.MangaEntries.AsNoTracking().Select(manga => new
         {
             manga.Id, manga.Title, manga.Authors, manga.Category, manga.MediaType, manga.CoverUrl,
+            manga.FirstPublishYear, manga.PublishingStatus, manga.ChapterCount,
             manga.FallbackReaderUrl, manga.MangaDexId, manga.MyAnimeListId, manga.MangaUpdatesId,
             Description = discover ? "" : manga.Description,
             Embedding = discover ? null : manga.RecommendationEmbedding,
@@ -41,7 +43,7 @@ public sealed class RecommendationsController(CurrentUserService currentUsers, M
                 SynopsisVector = row.Embedding is null ? null : MangaEmbedding.CurrentVector(
                     MangaEmbedding.Input(row.Description, row.Category), row.EmbeddingModel, row.EmbeddingFingerprint, row.Embedding)
             });
-        var shelf = await db.UserMangaEntries.AsNoTracking().Where(row => row.UserId == user.Id)
+        var shelf = forReaders ? [] : await db.UserMangaEntries.AsNoTracking().Where(row => row.UserId == user.Id)
             .Select(row => new { row.MangaEntryId, row.ReadingStatus, row.Score }).ToListAsync(cancellationToken);
         var owned = shelf.Select(row => row.MangaEntryId).ToHashSet();
         var history = shelf.Where(row => library.ContainsKey(row.MangaEntryId)).Select(row =>
@@ -65,6 +67,11 @@ public sealed class RecommendationsController(CurrentUserService currentUsers, M
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
             var malIds = catalog.Select(row => row.MyAnimeListId.Trim()).ToHashSet(StringComparer.OrdinalIgnoreCase);
             var muIds = catalog.Select(row => row.MangaUpdatesId.Trim()).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            bool IsKnown(RecommendationTitle title) => mdIds.Contains(Guid.Parse(title.MangaDexId).ToString())
+                || (title.MyAnimeListId.Length > 0 && malIds.Contains(title.MyAnimeListId))
+                || (title.MangaUpdatesId.Length > 0 && muIds.Contains(title.MangaUpdatesId));
+            if (forReaders)
+                return await DiscoverForReadersAsync(selectedGenres, IsKnown, existingTitles, cancellationToken);
             IReadOnlyList<(RecommendationTitle Title, RecommendationFeatures Features)> remote;
             try { remote = await mangaDex.DiscoverAsync(selectedGenres, seed?.Features.Genres ?? [], cancellationToken); }
             catch (HttpRequestException) { return Problem("MangaDex discovery is currently unavailable.", statusCode: 502); }
@@ -72,10 +79,7 @@ public sealed class RecommendationsController(CurrentUserService currentUsers, M
             {
                 var (title, features) = remote[index];
                 if (!titles.TryAdd(title.Key, title)) continue;
-                var exists = mdIds.Contains(Guid.Parse(title.MangaDexId).ToString())
-                    || (title.MyAnimeListId.Length > 0 && malIds.Contains(title.MyAnimeListId))
-                    || (title.MangaUpdatesId.Length > 0 && muIds.Contains(title.MangaUpdatesId));
-                candidates.Add(new(title.Key, title.Title, features, exists, Popularity: remote.Count - index));
+                candidates.Add(new(title.Key, title.Title, features, IsKnown(title), Popularity: remote.Count - index));
             }
         }
         else
@@ -90,7 +94,9 @@ public sealed class RecommendationsController(CurrentUserService currentUsers, M
                         ? RecommendationAvailability.ExternalReader : RecommendationAvailability.Unknown;
                 var key = manga.Id.ToString();
                 titles[key] = new(key, manga.Title, manga.Authors, manga.Category, manga.CoverUrl,
-                    Availability: availability, Language: manga.Language);
+                    Description: manga.Description, Year: manga.FirstPublishYear, Format: manga.MediaType,
+                    Status: manga.PublishingStatus, Availability: availability, Language: manga.Language,
+                    ChapterCount: manga.ChapterCount);
                 candidates.Add(new(key, manga.Title, featuresById[manga.Id],
                     true, owned.Contains(manga.Id), popularity.TryGetValue(manga.Id, out var count) ? count : null,
                     availability, manga.Language));
@@ -106,18 +112,77 @@ public sealed class RecommendationsController(CurrentUserService currentUsers, M
     }
 
     [HttpGet("availability/{id:guid}")]
-    public async Task<IActionResult> Availability(Guid id, CancellationToken cancellationToken)
+    public async Task<IActionResult> Availability(Guid id, bool forReaders, CancellationToken cancellationToken)
     {
         var user = await currentUsers.GetCurrentUserAsync(Request, cancellationToken);
         if (user is null) return Unauthorized();
         if (!CurrentUserService.IsAdmin(user)) return StatusCode(403);
         try
         {
-            var language = await mangaDex.CheckDiscoveryLanguageAsync(id, LanguagePreferences.Parse(user.PreferredLanguage), cancellationToken);
-            return Ok(new { language });
+            var languages = forReaders ? await SharedLanguagesAsync(cancellationToken) : LanguagePreferences.Parse(user.PreferredLanguage);
+            if (languages.Count == 0) return Ok(new { language = (string?)null, performed = false });
+            var language = await mangaDex.CheckDiscoveryLanguageAsync(id, languages, cancellationToken);
+            return Ok(new { language, performed = true });
         }
         catch (HttpRequestException) { return Problem("MangaDex availability could not be checked.", statusCode: 502); }
     }
+
+    [HttpGet("taste-preference")]
+    public async Task<IActionResult> GetTastePreference(CancellationToken token)
+    {
+        var user = await currentUsers.GetCurrentUserAsync(Request, token);
+        return user is null ? Unauthorized() : Ok(new CatalogTastePreference(user.ShareCatalogRecommendationTaste));
+    }
+
+    [HttpPut("taste-preference")]
+    public async Task<IActionResult> SetTastePreference(CatalogTastePreference preference, CancellationToken token)
+    {
+        var user = await currentUsers.GetCurrentUserAsync(Request, token);
+        if (user is null) return Unauthorized();
+        if (user.Role == "test") return StatusCode(403);
+        user.ShareCatalogRecommendationTaste = preference.Enabled;
+        await db.SaveChangesAsync(token);
+        return Ok(preference);
+    }
+
+    private async Task<IActionResult> DiscoverForReadersAsync(string[] genres, Func<RecommendationTitle, bool> isKnown,
+        HashSet<string> existingTitles, CancellationToken token)
+    {
+        var signals = await db.UserMangaEntries.AsNoTracking()
+            .Where(row => row.ReadingStatus != "dropped" && (row.Score >= 4 || row.ReadingStatus == "done")
+                && db.Users.Any(user => user.Id == row.UserId && user.ShareCatalogRecommendationTaste && user.Role != "test"))
+            .Select(row => new { row.UserId, row.ReadingStatus, row.Score, row.MangaEntry!.Category })
+            .ToListAsync(token);
+        var interests = SharedCatalogTaste.Interests(signals.Select(row =>
+            new ReaderTasteSignal(row.UserId, Split(row.Category), row.ReadingStatus, row.Score)));
+        if (interests.Length == 0) return Ok(new RecommendationResponse([], [], ReaderTasteAvailable: false));
+
+        var languages = (await SharedLanguagesAsync(token)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var pools = new List<IReadOnlyList<RecommendationPick>>();
+        foreach (var interest in interests)
+        {
+            var requiredGenres = genres.Append(interest).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            IReadOnlyList<(RecommendationTitle Title, RecommendationFeatures Features)> remote;
+            try { remote = await mangaDex.DiscoverAsync(requiredGenres, [], token, limit: 40); }
+            catch (HttpRequestException) { continue; }
+            var titles = remote.GroupBy(item => item.Title.Key, StringComparer.Ordinal).Select(group => group.First()).ToArray();
+            var byKey = titles.ToDictionary(item => item.Title.Key, item => item.Title, StringComparer.Ordinal);
+            var candidates = titles.Select((item, index) => new RecommendationCandidate(item.Title.Key, item.Title.Title,
+                item.Features, isKnown(item.Title), Popularity: titles.Length - index,
+                Availability: item.Title.ReportedLanguages?.Any(languages.Contains) == true
+                    ? RecommendationAvailability.ReportedPreferredLanguage : RecommendationAvailability.Unknown));
+            var seed = new RecommendationSeed("", interest, new RecommendationFeatures([], [interest], []));
+            pools.Add(MangaRecommendations.Rank(RecommendationScope.CatalogDiscovery, candidates, [], 12,
+                filters: new(seed, requiredGenres)).Select(result => new RecommendationPick(
+                    byKey[result.Candidate.Key], result.Reason, null, existingTitles.Contains(result.Candidate.Title.Trim()), interest)).ToArray());
+        }
+        if (pools.Count == 0) return Problem("MangaDex discovery is currently unavailable.", statusCode: 502);
+        return Ok(new RecommendationResponse(SharedCatalogTaste.Interleave(pools, pick => pick.Title.Key, 12), []));
+    }
+
+    private async Task<IReadOnlyList<string>> SharedLanguagesAsync(CancellationToken token) =>
+        SharedCatalogTaste.Languages(await db.Users.AsNoTracking().Where(user => user.ShareCatalogRecommendationTaste && user.Role != "test")
+            .Select(user => user.PreferredLanguage).ToListAsync(token));
 
     private static string[] Split(string value) => value.Split([',', ';', '|'],
         StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);

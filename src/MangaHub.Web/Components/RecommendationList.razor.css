@@ -5,28 +5,8 @@
     gap: .5rem;
 }
 
-.mh-recommendation-list {
-    display: grid;
-    gap: .5rem;
-}
-
-.mh-recommendation-list ::deep .mh-recommendation-item {
-    display: flex;
-    align-items: center;
-    gap: .65rem;
-    padding: .55rem;
-}
-
-.mh-recommendation-item img {
-    object-fit: cover;
-    border-radius: 4px;
-    flex: none;
-}
-
-.mh-recommendation-copy {
-    flex: 1;
-    min-width: 0;
-    overflow-wrap: anywhere;
+.mh-recommendation-filters-shared {
+    grid-template-columns: minmax(0, 1fr) auto;
 }
 
 @media (max-width: 500px) {

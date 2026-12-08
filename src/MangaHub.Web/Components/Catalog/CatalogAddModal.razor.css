@@ -1,11 +1,3 @@
-.mh-suggestion-cover {
-    width: 2rem;
-    height: 2.75rem;
-    flex: 0 0 auto;
-    border-radius: 4px;
-    object-fit: cover;
-}
-
 .mh-metadata-title-anchor {
     position: relative;
 }
@@ -19,10 +11,4 @@
 .mh-metadata-suggestions {
     max-height: min(24rem, 55vh);
     overflow-y: auto;
-}
-
-.mh-suggestion-alternate-titles {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
 }

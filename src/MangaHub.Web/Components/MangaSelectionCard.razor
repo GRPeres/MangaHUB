@@ -1,0 +1,101 @@
+<article class="mh-selection-card" aria-label="@Title">
+    <div class="mh-selection-cover">
+        @if (!string.IsNullOrWhiteSpace(CoverUrl) && !coverFailed)
+        {
+            <img src="@CoverUrl" alt="@($"{Title} cover")" width="240" height="360" loading="lazy" decoding="async"
+                 @onerror="() => coverFailed = true" />
+        }
+        else
+        {
+            <MudIcon Icon="@Icons.Material.Filled.MenuBook" aria-hidden="true" />
+        }
+    </div>
+    <div class="mh-selection-body">
+        <div class="mh-selection-copy">
+            <h3 class="mh-selection-title">@Title</h3>
+            @if (!string.IsNullOrWhiteSpace(Subtitle))
+            {
+                <p class="mh-selection-subtitle">@Subtitle</p>
+            }
+            @if (!string.IsNullOrWhiteSpace(Synopsis))
+            {
+                <p class="mh-selection-synopsis">@Synopsis</p>
+            }
+            @if (!string.IsNullOrWhiteSpace(Detail))
+            {
+                <p class="mh-selection-detail">@Detail</p>
+            }
+            @if (!string.IsNullOrWhiteSpace(Status))
+            {
+                <MudText Typo="Typo.caption" Color="Color.Secondary">@Status</MudText>
+            }
+            @if (PossibleDuplicate)
+            {
+                <MudText Typo="Typo.caption" Color="Color.Warning">Possible duplicate title</MudText>
+            }
+            @if (Metadata.Length > 0)
+            {
+                <div class="mh-selection-metadata">
+                    @foreach (var value in Metadata)
+                    {
+                        <span>@value</span>
+                    }
+                </div>
+            }
+        </div>
+        <div class="mh-selection-footer">
+            @foreach (var genre in Genres)
+            {
+                <span class="mh-selection-genre" title="@Category">@genre</span>
+            }
+            <div class="mh-selection-actions">
+                @if (SecondaryAction.HasDelegate)
+                {
+                    <MudTooltip Text="Check reading availability">
+                        <MudIconButton Icon="@Icons.Material.Filled.FactCheck" aria-label="@($"Check reading availability for {Title}")"
+                                       Disabled="@SecondaryDisabled" OnClick="SecondaryAction" />
+                    </MudTooltip>
+                }
+                <MudTooltip Text="@ActionLabel">
+                    <MudIconButton Icon="@ActionIcon" Variant="Variant.Filled" Color="Color.Primary" aria-label="@($"{ActionLabel}: {Title}")"
+                                   Disabled="@Disabled" OnClick="OnChoose" />
+                </MudTooltip>
+            </div>
+        </div>
+    </div>
+</article>
+
+@code {
+    [Parameter, EditorRequired] public string Title { get; set; } = "";
+    [Parameter] public string? CoverUrl { get; set; }
+    [Parameter] public string? Subtitle { get; set; }
+    [Parameter] public string? Synopsis { get; set; }
+    [Parameter] public string? Detail { get; set; }
+    [Parameter] public string? Status { get; set; }
+    [Parameter] public string? Category { get; set; }
+    [Parameter] public int? Year { get; set; }
+    [Parameter] public string? Format { get; set; }
+    [Parameter] public string? PublishingStatus { get; set; }
+    [Parameter] public int? ChapterCount { get; set; }
+    [Parameter] public bool PossibleDuplicate { get; set; }
+    [Parameter] public bool Disabled { get; set; }
+    [Parameter] public bool SecondaryDisabled { get; set; }
+    [Parameter] public string ActionLabel { get; set; } = "Choose";
+    [Parameter] public string ActionIcon { get; set; } = Icons.Material.Filled.ArrowForward;
+    [Parameter, EditorRequired] public EventCallback OnChoose { get; set; }
+    [Parameter] public EventCallback SecondaryAction { get; set; }
+
+    private string? previousCover;
+    private bool coverFailed;
+    private IEnumerable<string> Genres => (Category ?? "").Split([',', ';', '|'],
+        StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Distinct(StringComparer.OrdinalIgnoreCase).Take(3);
+    private string[] Metadata => new[] { Year?.ToString(), Format?.Replace('_', ' '), PublishingStatus, ChapterCount is > 0 ? $"{ChapterCount} chapters" : null }
+        .Where(value => !string.IsNullOrWhiteSpace(value)).Select(value => value!).ToArray();
+
+    protected override void OnParametersSet()
+    {
+        if (CoverUrl == previousCover) return;
+        previousCover = CoverUrl;
+        coverFailed = false;
+    }
+}

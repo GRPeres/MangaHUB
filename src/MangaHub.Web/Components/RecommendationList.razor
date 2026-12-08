@@ -3,11 +3,26 @@
 @implements IDisposable
 
 <MudStack Spacing="2">
-    <MudText Typo="Typo.h6">@(Discover ? "Popular on MangaDex" : "Recommended for you")</MudText>
-    <div class="mh-recommendation-filters">
-        <MudAutocomplete T="RecommendationSeedOption" Label="Based on a title" Value="@seed"
+    @if (Discover)
+    {
+        <MudStack Row="true" Spacing="1" Wrap="Wrap.Wrap">
+            <MudButton Variant="@(forReaders ? Variant.Outlined : Variant.Filled)" Color="Color.Primary"
+                       aria-pressed="@(!forReaders)" OnClick="() => ChangeModeAsync(false)">Popular on MangaDex</MudButton>
+            <MudButton Variant="@(forReaders ? Variant.Filled : Variant.Outlined)" Color="Color.Primary"
+                       aria-pressed="@forReaders" OnClick="() => ChangeModeAsync(true)">For MangaHub readers</MudButton>
+        </MudStack>
+    }
+    else
+    {
+        <MudText Typo="Typo.h6">Recommended for you</MudText>
+    }
+    <div class="mh-recommendation-filters @(forReaders ? "mh-recommendation-filters-shared" : "")">
+        @if (!forReaders)
+        {
+            <MudAutocomplete T="RecommendationSeedOption" Label="Based on a title" Value="@seed"
                          ValueChanged="ChangeSeedAsync" Clearable="true" SearchFunc="SearchSeeds"
                          ToStringFunc="@(item => item?.Title ?? "")" Variant="Variant.Outlined" Dense="true" />
+        }
         <MudTextField T="string" Label="Genres (comma-separated)" @bind-Value="genres"
                       MaxLength="240" Variant="Variant.Outlined" Margin="Margin.Dense" />
         <MudIconButton Icon="@Icons.Material.Filled.FilterList" aria-label="Apply recommendation filters"
@@ -21,43 +36,29 @@
     {
         <MudAlert Severity="Severity.Warning">Recommendations could not be loaded.</MudAlert>
     }
+    else if (!loading && forReaders && !readerTasteAvailable)
+    {
+        <MudText Typo="Typo.body2">Not enough shared reader interests yet.</MudText>
+    }
     else if (!loading && picks.Count == 0)
     {
         <MudText Typo="Typo.body2">No recommendations match these filters.</MudText>
     }
-    <div class="mh-recommendation-list">
+    <MangaSelectionGrid>
         @foreach (var pick in picks)
         {
             var title = pick.Title;
-            <MudPaper Outlined="true" Elevation="0" Class="mh-recommendation-item" @key="title.Key">
-                @if (!string.IsNullOrWhiteSpace(title.CoverUrl))
-                {
-                    <img src="@title.CoverUrl" alt="" loading="lazy" width="48" height="64" />
-                }
-                <div class="mh-recommendation-copy">
-                    <MudText Typo="Typo.subtitle2">@title.Title</MudText>
-                    <MudText Typo="Typo.body2" Color="Color.Secondary">@Reason(pick)</MudText>
-                    @if (pick.PossibleDuplicate)
-                    {
-                        <MudText Typo="Typo.caption" Color="Color.Warning">Possible duplicate title</MudText>
-                    }
-                    @if (Discover)
-                    {
-                        <MudText Typo="Typo.caption">@Availability(title.Key)</MudText>
-                    }
-                </div>
-                @if (Discover && !checkedTitles.ContainsKey(title.Key))
-                {
-                    <MudIconButton Icon="@Icons.Material.Filled.FactCheck" aria-label="Check reading availability"
-                                   title="Check reading availability" Disabled="@checking.Contains(title.Key)"
-                                   OnClick="() => CheckAsync(title.Key, version)" />
-                }
-                <MudIconButton Icon="@Icons.Material.Filled.Add" Color="Color.Primary"
-                               aria-label="@(Discover ? $"Add {title.Title} to Catalog" : $"Choose {title.Title}")"
-                               title="@(Discover ? "Add to Catalog" : "Choose")" OnClick="() => OnChoose.InvokeAsync(title)" />
-            </MudPaper>
+            <MangaSelectionCard @key="title.Key" Title="@title.Title" CoverUrl="@title.CoverUrl" Subtitle="@title.Authors"
+                                Synopsis="@title.Description" Year="@title.Year" Format="@title.Format"
+                                PublishingStatus="@title.Status" ChapterCount="@title.ChapterCount"
+                                Category="@title.Category" Detail="@Reason(pick)" Status="@(Discover ? Availability(title.Key) : null)"
+                                PossibleDuplicate="@pick.PossibleDuplicate" ActionLabel="@(Discover ? "Add to Catalog" : "Choose")"
+                                ActionIcon="@(Discover ? Icons.Material.Filled.Add : Icons.Material.Filled.ArrowForward)"
+                                OnChoose="() => OnChoose.InvokeAsync(title)" SecondaryDisabled="@checking.Contains(title.Key)"
+                                SecondaryAction="@(Discover && !checkedTitles.ContainsKey(title.Key)
+                                    ? EventCallback.Factory.Create(this, () => CheckAsync(title.Key, version)) : default)" />
         }
-    </div>
+    </MangaSelectionGrid>
 </MudStack>
 
 @code {
@@ -68,12 +69,14 @@
     private string genres = "";
     private IReadOnlyList<RecommendationSeedOption> seeds = [];
     private IReadOnlyList<RecommendationPick> picks = [];
-    private readonly Dictionary<string, string?> checkedTitles = new();
+    private readonly Dictionary<string, CatalogApiService.DiscoveryAvailability> checkedTitles = new();
     private readonly HashSet<string> checking = [];
     private readonly CancellationTokenSource lifetime = new();
     private bool? lastReadableOnly;
     private bool loading;
     private bool failed;
+    private bool forReaders;
+    private bool readerTasteAvailable = true;
     private int version;
 
     protected override Task OnParametersSetAsync()
@@ -93,6 +96,13 @@
         return LoadAsync();
     }
 
+    private Task ChangeModeAsync(bool value)
+    {
+        if (forReaders == value) return Task.CompletedTask;
+        forReaders = value;
+        return LoadAsync();
+    }
+
     private async Task LoadAsync()
     {
         var request = ++version;
@@ -102,13 +112,14 @@
         checkedTitles.Clear();
         picks = [];
         RecommendationResponse? result;
-        try { result = await CatalogApi.GetRecommendationsAsync(Discover, ReadableOnly, seed?.Id, genres, lifetime.Token); }
+        try { result = await CatalogApi.GetRecommendationsAsync(Discover, ReadableOnly, forReaders ? null : seed?.Id, genres, forReaders, lifetime.Token); }
         catch (OperationCanceledException) when (request != version) { return; }
         catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or System.Text.Json.JsonException) { result = null; }
         if (request != version) return;
         loading = false;
         failed = result is null;
         if (result is null) return;
+        readerTasteAvailable = result.ReaderTasteAvailable;
         seeds = result.Seeds;
         picks = result.Picks;
         if (!Discover) return;
@@ -125,19 +136,21 @@
     {
         if (checkedTitles.ContainsKey(key) || !Guid.TryParse(key, out var id) || !checking.Add(key)) return;
         CatalogApiService.DiscoveryAvailability? result;
-        try { result = await CatalogApi.CheckDiscoveryAvailabilityAsync(id, lifetime.Token); }
+        try { result = await CatalogApi.CheckDiscoveryAvailabilityAsync(id, forReaders, lifetime.Token); }
         catch (OperationCanceledException) when (request != version) { return; }
         catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or System.Text.Json.JsonException) { result = null; }
         if (request != version) return;
         checking.Remove(key);
-        if (result is not null) checkedTitles[key] = result.Language;
+        if (result is not null) checkedTitles[key] = result;
     }
 
-    private string Availability(string key) => checkedTitles.TryGetValue(key, out var language)
-        ? language is null ? "No preferred-language chapters found" : $"{language.ToUpperInvariant()} chapters verified"
+    private string Availability(string key) => checkedTitles.TryGetValue(key, out var result)
+        ? !result.Performed ? "No shared language preference" : result.Language is { } language
+            ? $"{language.ToUpperInvariant()} chapters verified" : "No preferred-language chapters found"
         : checking.Contains(key) ? "Checking chapters..." : "Availability not checked";
 
-    private static string Reason(RecommendationPick pick) => pick.Reason switch
+    private static string Reason(RecommendationPick pick) => pick.SharedInterest is { } interest
+        ? $"Matches reader interest in {interest}" : pick.Reason switch
     {
         RecommendationReason.SimilarReading => $"Similar to {pick.RelatedTitle}",
         RecommendationReason.Popular => "Popular pick",
