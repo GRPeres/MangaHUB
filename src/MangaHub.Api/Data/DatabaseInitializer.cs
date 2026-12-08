@@ -142,8 +142,8 @@ public sealed class DatabaseInitializer(MangaHubDbContext db)
             ALTER TABLE "IssueProposalSchedules" ADD COLUMN IF NOT EXISTS "PendingManualBatch" text;
             ALTER TABLE "IssueProposalSchedules" ADD COLUMN IF NOT EXISTS "ManualBatchRunning" boolean NOT NULL DEFAULT false;
             ALTER TABLE "IssueProposalSchedules" ADD COLUMN IF NOT EXISTS "ManualStopRequested" boolean NOT NULL DEFAULT false;
-            INSERT INTO "IssueProposalSchedules" ("Id","Enabled","BatchIntervalMinutes","RequestIntervalSeconds","GroupSize","LastError","WebResearchEnabled")
-            VALUES (1,false,1440,30,5,'',true) ON CONFLICT ("Id") DO NOTHING;
+            INSERT INTO "IssueProposalSchedules" ("Id","Enabled","BatchIntervalMinutes","RequestIntervalSeconds","GroupSize","LastError","WebResearchEnabled","ManualBatchRunning","ManualStopRequested")
+            VALUES (1,false,1440,30,5,'',true,false,false) ON CONFLICT ("Id") DO NOTHING;
             CREATE TABLE IF NOT EXISTS admin_issue_reports (
                 "Id" uuid PRIMARY KEY,
                 "AdminIssueId" uuid NOT NULL,
@@ -208,6 +208,9 @@ public sealed class DatabaseInitializer(MangaHubDbContext db)
             );
 
             ALTER TABLE manga_entries ADD COLUMN IF NOT EXISTS "CreatedByUserId" uuid NULL;
+            ALTER TABLE manga_entries ADD COLUMN IF NOT EXISTS "RecommendationEmbedding" bytea NULL;
+            ALTER TABLE manga_entries ADD COLUMN IF NOT EXISTS "RecommendationEmbeddingModel" text NULL;
+            ALTER TABLE manga_entries ADD COLUMN IF NOT EXISTS "RecommendationEmbeddingFingerprint" text NULL;
             ALTER TABLE manga_entries ADD COLUMN IF NOT EXISTS "Category" character varying(120) NOT NULL DEFAULT '';
             ALTER TABLE manga_entries ADD COLUMN IF NOT EXISTS "CoverUrl" text NOT NULL DEFAULT '';
             ALTER TABLE manga_entries ADD COLUMN IF NOT EXISTS "MetadataSource" character varying(40) NOT NULL DEFAULT '';

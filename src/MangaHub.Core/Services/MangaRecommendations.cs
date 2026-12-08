@@ -8,7 +8,8 @@ public sealed record RecommendationFeatures(
     IReadOnlyCollection<string> Creators,
     IReadOnlyCollection<string> Genres,
     IReadOnlyCollection<string> Themes,
-    CatalogMediaFormat Format = CatalogMediaFormat.Unspecified);
+    CatalogMediaFormat Format = CatalogMediaFormat.Unspecified,
+    float[]? SynopsisVector = null);
 
 public sealed record RecommendationReading(string Title, RecommendationFeatures Features, string Status, int? Score);
 
@@ -52,7 +53,8 @@ public static class MangaRecommendations
             .Select(candidate => (Candidate: candidate, Features: Normalize(candidate.Features)))
             .Where(item => genres.IsSubsetOf(item.Features.Genres)
                 && (seedFeatures is null || item.Features.Creators.Overlaps(seedFeatures.Creators)
-                    || item.Features.Genres.Overlaps(seedFeatures.Genres) || item.Features.Themes.Overlaps(seedFeatures.Themes)))
+                    || item.Features.Genres.Overlaps(seedFeatures.Genres) || item.Features.Themes.Overlaps(seedFeatures.Themes)
+                    || SemanticSimilarity(item.Features, seedFeatures) >= .70))
             .DistinctBy(item => item.Candidate.Key, StringComparer.Ordinal).ToArray();
         if (seed is not null)
             reading = [new(seed.Title, seed.Features, "done", 5)];
@@ -128,20 +130,34 @@ public static class MangaRecommendations
     };
 
     private sealed record Features(HashSet<string> Creators, HashSet<string> Genres, HashSet<string> Themes,
-        CatalogMediaFormat Format);
+        CatalogMediaFormat Format, float[]? SynopsisVector);
 
     private static Features Normalize(RecommendationFeatures features) => new(
-        NormalizeSet(features.Creators), NormalizeSet(features.Genres), NormalizeSet(features.Themes), features.Format);
+        NormalizeSet(features.Creators), NormalizeSet(features.Genres), NormalizeSet(features.Themes), features.Format, features.SynopsisVector);
 
     private static HashSet<string> NormalizeSet(IEnumerable<string> values) =>
         values.Select(value => value.Trim()).Where(value => value.Length > 0).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-    private static double Similarity(Features first, Features second) =>
-        (first.Creators.Overlaps(second.Creators) ? .35 : 0)
-        + .30 * Overlap(first.Genres, second.Genres)
-        + .25 * Overlap(first.Themes, second.Themes)
-        + (first.Format == second.Format && first.Format is not (CatalogMediaFormat.Unspecified
-            or CatalogMediaFormat.Other or CatalogMediaFormat.Imported) ? .10 : 0);
+    private static double Similarity(Features first, Features second)
+    {
+        var metadata = (first.Creators.Overlaps(second.Creators) ? .35 : 0)
+            + .30 * Overlap(first.Genres, second.Genres)
+            + .25 * Overlap(first.Themes, second.Themes)
+            + (first.Format == second.Format && first.Format is not (CatalogMediaFormat.Unspecified
+                or CatalogMediaFormat.Other or CatalogMediaFormat.Imported) ? .10 : 0);
+        return SemanticSimilarity(first, second) is { } similarity
+            ? .70 * metadata + .30 * Math.Clamp((similarity - .40) / .60, 0, 1) : metadata;
+    }
+
+    private static double? SemanticSimilarity(Features first, Features second)
+    {
+        // The import path validates and normalizes these vectors, so the dot product is cosine similarity.
+        if (first.SynopsisVector is not { Length: MangaEmbedding.Dimensions } left
+            || second.SynopsisVector is not { Length: MangaEmbedding.Dimensions } right) return null;
+        double dot = 0;
+        for (var i = 0; i < left.Length; i++) dot += (double)left[i] * right[i];
+        return double.IsFinite(dot) ? Math.Clamp(dot, -1, 1) : null;
+    }
 
     private static double Overlap(HashSet<string> first, HashSet<string> second)
     {

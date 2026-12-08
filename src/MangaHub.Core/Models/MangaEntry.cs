@@ -8,6 +8,9 @@ public sealed class MangaEntry
     public string Authors { get; set; } = "";
     public string Category { get; set; } = "";
     public string Description { get; set; } = "";
+    public byte[]? RecommendationEmbedding { get; set; }
+    public string? RecommendationEmbeddingModel { get; set; }
+    public string? RecommendationEmbeddingFingerprint { get; set; }
     public string CoverUrl { get; set; } = "";
     public string MetadataSource { get; set; } = "";
     public string MyAnimeListId { get; set; } = "";

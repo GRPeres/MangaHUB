@@ -1,0 +1,28 @@
+# Add these settings and the new service to the existing MangaHub Custom App.
+# Do not deploy as a separate Compose project: it uses the existing API network.
+services:
+  mangahub-api:
+    environment:
+      MangaHub__RecommendationEmbeddings__EncoderToken: ${MANGAHUB_EMBEDDING_TOKEN:?Set_MANGAHUB_EMBEDDING_TOKEN}
+  mangahub-embeddings:
+    build:
+      context: https://github.com/GRPeres/MangaHUB.git#main
+      dockerfile: scripts/embedding-worker.Dockerfile
+    environment:
+      MANGAHUB_EMBEDDING_TOKEN: ${MANGAHUB_EMBEDDING_TOKEN:?Set_MANGAHUB_EMBEDDING_TOKEN}
+      MANGAHUB_EMBEDDING_API: http://mangahub-api:8080
+      MANGAHUB_EMBEDDING_MIN_AVAILABLE_MIB: "1536"
+    depends_on:
+      - mangahub-api
+    cpus: 1.0
+    mem_limit: 768m
+    memswap_limit: 768m
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped

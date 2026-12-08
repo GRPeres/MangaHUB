@@ -7,6 +7,45 @@ public sealed class MangaRecommendationsTests
     private static readonly RecommendationFeatures Empty = new([], [], []);
     private static readonly RecommendationFeatures Favorite = new(["Creator"], ["Fantasy"], ["Adventure"], CatalogMediaFormat.Manga);
 
+    [Fact]
+    public void SemanticSeedMatchCanCrossGenresButCannotBypassExplicitGenreFilter()
+    {
+        var vector = new float[MangaEmbedding.Dimensions];
+        vector[0] = 1;
+        var seed = new RecommendationSeed("seed", "Seed", Favorite with { SynopsisVector = vector });
+        RecommendationCandidate[] candidates =
+        [
+            new("semantic", "Different tags", new([], ["Comedy"], [], SynopsisVector: vector), true),
+            new("remote", "Not in catalog", new([], ["Comedy"], [], SynopsisVector: vector), false),
+            new("unknown", "Missing vector", new([], ["Comedy"], []), true)
+        ];
+        var matches = MangaRecommendations.Rank(RecommendationScope.Shelf, candidates, [], 6, filters: new(seed));
+        Assert.Equal("semantic", Assert.Single(matches).Candidate.Key);
+        Assert.Empty(MangaRecommendations.Rank(RecommendationScope.Shelf, candidates, [], 6,
+            filters: new(seed, ["Fantasy"])));
+    }
+
+    [Fact]
+    public void StoredEmbeddingIsNormalizedAndInvalidatedByMetadataOrModelChanges()
+    {
+        var vector = new float[MangaEmbedding.Dimensions];
+        vector[0] = 3;
+        vector[1] = 4;
+        var input = MangaEmbedding.Input("Synopsis", "Fantasy")!;
+        var fingerprint = MangaEmbedding.Fingerprint(input);
+        var bytes = MangaEmbedding.Pack(vector);
+        var restored = MangaEmbedding.CurrentVector(input, MangaEmbedding.Model, fingerprint, bytes);
+        Assert.NotNull(restored);
+        Assert.Equal(.6f, restored[0]);
+        Assert.Equal(.8f, restored[1]);
+        Assert.Null(MangaEmbedding.CurrentVector(input, "other-model", fingerprint, bytes));
+        Assert.Null(MangaEmbedding.CurrentVector(MangaEmbedding.Input("Edited", "Fantasy"), MangaEmbedding.Model, fingerprint, bytes));
+        vector[0] = float.NaN;
+        Assert.Null(MangaEmbedding.Pack(vector));
+        Assert.Null(MangaEmbedding.Pack([1f]));
+        Assert.Null(MangaEmbedding.Pack(new float[MangaEmbedding.Dimensions]));
+    }
+
     [Theory]
     [InlineData(RecommendationScope.Shelf)]
     [InlineData(RecommendationScope.CatalogDiscovery)]

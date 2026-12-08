@@ -888,11 +888,16 @@ public sealed class RemoteMaintenanceService(
     {
         var languages = LanguagePreferences.Parse(preferredLanguages);
         var current = ParseChapterNumber(currentChapter);
-        if (!isRead || current is null || releaseChapter <= current || !LanguagePreferences.Contains(languages, releaseLanguage))
+        if (!isRead || current is not { } readChapter || !CountsAsNew(releaseChapter, readChapter)
+            || !LanguagePreferences.Contains(languages, releaseLanguage))
             return false;
 
-        return !previousLatest.Any(pair => LanguagePreferences.Contains(languages, pair.Key) && pair.Value > current)
+        return !previousLatest.Any(pair => LanguagePreferences.Contains(languages, pair.Key) && CountsAsNew(pair.Value, readChapter))
             && !(ParseChapterNumber(externalLatestChapter) > current);
+
+        // The first part of a whole chapter already marked read is likely a repeat.
+        static bool CountsAsNew(decimal chapter, decimal read) =>
+            chapter > read && (read != decimal.Truncate(read) || chapter != read + 0.1m);
     }
 
     private async Task SendPushAsync(MangaHubDbContext db, MangaNotification notification, CancellationToken cancellationToken)

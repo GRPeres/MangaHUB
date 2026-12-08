@@ -27,24 +27,34 @@ public sealed class RecommendationsController(CurrentUserService currentUsers, M
         {
             manga.Id, manga.Title, manga.Authors, manga.Category, manga.MediaType, manga.CoverUrl,
             manga.FallbackReaderUrl, manga.MangaDexId, manga.MyAnimeListId, manga.MangaUpdatesId,
+            Description = discover ? "" : manga.Description,
+            Embedding = discover ? null : manga.RecommendationEmbedding,
+            EmbeddingModel = discover ? null : manga.RecommendationEmbeddingModel,
+            EmbeddingFingerprint = discover ? null : manga.RecommendationEmbeddingFingerprint,
             Language = db.MangaDexLanguageLatestChapters.Where(row => row.MangaEntryId == manga.Id
                 && languages.Contains(row.Language)).OrderBy(row => row.Language).Select(row => row.Language).FirstOrDefault()
         }).ToListAsync(cancellationToken);
         var library = catalog.ToDictionary(row => row.Id);
+        var featuresById = catalog.ToDictionary(row => row.Id, row =>
+            Features(row.Authors, row.Category, row.MediaType) with
+            {
+                SynopsisVector = row.Embedding is null ? null : MangaEmbedding.CurrentVector(
+                    MangaEmbedding.Input(row.Description, row.Category), row.EmbeddingModel, row.EmbeddingFingerprint, row.Embedding)
+            });
         var shelf = await db.UserMangaEntries.AsNoTracking().Where(row => row.UserId == user.Id)
             .Select(row => new { row.MangaEntryId, row.ReadingStatus, row.Score }).ToListAsync(cancellationToken);
         var owned = shelf.Select(row => row.MangaEntryId).ToHashSet();
         var history = shelf.Where(row => library.ContainsKey(row.MangaEntryId)).Select(row =>
         {
             var manga = library[row.MangaEntryId];
-            return new RecommendationReading(manga.Title, Features(manga.Authors, manga.Category, manga.MediaType),
+            return new RecommendationReading(manga.Title, featuresById[manga.Id],
                 row.ReadingStatus, row.Score);
         });
         var seedEntry = basedOn is { } seedId ? library.GetValueOrDefault(seedId) : null;
         if (basedOn is not null && seedEntry is null) return BadRequest("The reference title is no longer in the catalog.");
         var seed = seedEntry is null ? null : new RecommendationSeed(
             discover && Guid.TryParse(seedEntry.MangaDexId, out var remoteId) ? remoteId.ToString() : seedEntry.Id.ToString(),
-            seedEntry.Title, Features(seedEntry.Authors, seedEntry.Category, seedEntry.MediaType));
+            seedEntry.Title, featuresById[seedEntry.Id]);
         var filters = new RecommendationFilters(seed, selectedGenres);
         var titles = new Dictionary<string, RecommendationTitle>(StringComparer.OrdinalIgnoreCase);
         var candidates = new List<RecommendationCandidate>();
@@ -81,7 +91,7 @@ public sealed class RecommendationsController(CurrentUserService currentUsers, M
                 var key = manga.Id.ToString();
                 titles[key] = new(key, manga.Title, manga.Authors, manga.Category, manga.CoverUrl,
                     Availability: availability, Language: manga.Language);
-                candidates.Add(new(key, manga.Title, Features(manga.Authors, manga.Category, manga.MediaType),
+                candidates.Add(new(key, manga.Title, featuresById[manga.Id],
                     true, owned.Contains(manga.Id), popularity.TryGetValue(manga.Id, out var count) ? count : null,
                     availability, manga.Language));
             }
