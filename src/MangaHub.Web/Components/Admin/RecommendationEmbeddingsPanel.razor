@@ -1,10 +1,19 @@
 @using MangaHub.Core.Dto
 @inject AdminApiService AdminApi
+@inject CatalogApiService CatalogApi
 @inject IJSRuntime JS
 
 <MudPaper Outlined="true" Elevation="0" Class="pa-4">
     <MudStack Spacing="2">
         <MudText Typo="Typo.h6">Recommendation embeddings</MudText>
+        @if (coverage is { } counts)
+        {
+            <MudStack Row="true" Wrap="Wrap.Wrap" Spacing="2">
+                <MudText Typo="Typo.body2"><strong>@counts.Ready</strong> ready</MudText>
+                <MudText Typo="Typo.body2"><strong>@counts.Pending</strong> pending</MudText>
+                <MudText Typo="Typo.body2"><strong>@counts.NoSynopsis</strong> without a synopsis</MudText>
+            </MudStack>
+        }
         <MudStack Row="true" AlignItems="AlignItems.Center" Wrap="Wrap.Wrap" Spacing="1">
             <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Download" Disabled="@busy"
                        OnClick="ExportAsync">Export pending titles</MudButton>
@@ -14,6 +23,10 @@
                                OnClick="picker.OpenFilePickerAsync">Import vectors</MudButton>
                 </CustomContent>
             </MudFileUpload>
+            <MudTooltip Text="Refresh embedding coverage">
+                <MudIconButton Icon="@Icons.Material.Filled.Refresh" aria-label="Refresh embedding coverage"
+                               Disabled="@busy" OnClick="RefreshAsync" />
+            </MudTooltip>
         </MudStack>
         @if (busy)
         {
@@ -23,6 +36,38 @@
         {
             <MudAlert Dense="true" Severity="@severity">@message</MudAlert>
         }
+        <MudExpansionPanels Elevation="0">
+            <MudExpansionPanel Text="Compare Shelf rankings">
+                <MudAutocomplete T="RecommendationSeedOption" Label="Based on a title" SearchFunc="SearchTitlesAsync"
+                                 ToStringFunc="@(item => item?.Title ?? "")" ValueChanged="CompareAsync" Clearable="true"
+                                 Variant="Variant.Outlined" />
+                @if (comparisonBusy)
+                {
+                    <MudProgressLinear Indeterminate="true" aria-label="Comparing rankings" />
+                }
+                @if (comparisonError)
+                {
+                    <MudAlert Severity="Severity.Warning">Could not compare the rankings.</MudAlert>
+                }
+                @if (comparison is { WithoutVectors: { } baseline } result)
+                {
+                    @if (result.SeedHasVector == false)
+                    {
+                        <MudAlert Severity="Severity.Info">This title has no current embedding.</MudAlert>
+                    }
+                    <MudGrid Spacing="2" Class="mt-2">
+                        <MudItem xs="12" sm="6">
+                            <MudText Typo="Typo.subtitle2">With vectors</MudText>
+                            @RankedList(result.Picks)
+                        </MudItem>
+                        <MudItem xs="12" sm="6">
+                            <MudText Typo="Typo.subtitle2">Without vectors</MudText>
+                            @RankedList(baseline)
+                        </MudItem>
+                    </MudGrid>
+                }
+            </MudExpansionPanel>
+        </MudExpansionPanels>
     </MudStack>
 </MudPaper>
 
@@ -30,6 +75,69 @@
     private bool busy;
     private string? status;
     private Severity severity;
+    private EmbeddingCoverage? coverage;
+    private RecommendationResponse? comparison;
+    private IReadOnlyList<RecommendationSeedOption>? titles;
+    private bool comparisonBusy;
+    private bool comparisonError;
+    private int comparisonVersion;
+
+    protected override Task OnInitializedAsync() => RefreshAsync();
+    private Task RefreshAsync() => RunAsync(async () =>
+    {
+        coverage = await AdminApi.GetEmbeddingCoverageAsync();
+        if (coverage is null) Show("Could not load embedding coverage.", Severity.Warning);
+    });
+
+    private async Task<IEnumerable<RecommendationSeedOption>> SearchTitlesAsync(string? query, CancellationToken token)
+    {
+        try
+        {
+            titles ??= (await CatalogApi.GetRecommendationsAsync(false, false, null, "", false, token))?.Seeds;
+            return (titles ?? []).Where(item => string.IsNullOrWhiteSpace(query)
+                || item.Title.Contains(query, StringComparison.OrdinalIgnoreCase)).Take(20);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or System.Text.Json.JsonException)
+        {
+            return [];
+        }
+    }
+
+    private async Task CompareAsync(RecommendationSeedOption? selected)
+    {
+        var version = ++comparisonVersion;
+        comparison = null;
+        comparisonError = false;
+        comparisonBusy = selected is not null;
+        if (selected is null) return;
+        RecommendationResponse? result = null;
+        try
+        {
+            result = await CatalogApi.GetRecommendationsAsync(false, true, selected.Id, "", false,
+                CancellationToken.None, compareVectors: true);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or System.Text.Json.JsonException) { }
+        if (version != comparisonVersion) return;
+        comparison = result;
+        comparisonError = result?.WithoutVectors is null;
+        comparisonBusy = false;
+    }
+
+    private static RenderFragment RankedList(IReadOnlyList<RecommendationPick> picks) => @<div>
+        @if (picks.Count == 0)
+        {
+            <MudText Typo="Typo.body2">No eligible recommendations</MudText>
+        }
+        else
+        {
+            <ol class="pl-5">
+                @foreach (var pick in picks)
+                {
+                    <li>@pick.Title.Title</li>
+                }
+            </ol>
+        }
+    </div>;
 
     private async Task ExportAsync()
     {
@@ -72,6 +180,7 @@
             }
             Show($"Imported {summary.Imported}. Skipped {summary.StaleOrMissing} changed or missing titles and {summary.Invalid} invalid rows.",
                 summary.StaleOrMissing + summary.Invalid == 0 ? Severity.Success : Severity.Warning);
+            coverage = await AdminApi.GetEmbeddingCoverageAsync();
         });
     }
 

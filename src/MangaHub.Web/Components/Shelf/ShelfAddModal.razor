@@ -61,6 +61,9 @@
                                 <MangaSelectionCard @key="item.Id" Title="@item.Title" CoverUrl="@item.CoverUrl" Subtitle="@item.Authors"
                                                     Category="@item.Category" Synopsis="@item.Description" Year="@item.FirstPublishYear"
                                                     Format="@item.MediaType" PublishingStatus="@item.PublishingStatus" ChapterCount="@item.ChapterCount"
+                                                    Status="@(item.MangaDexPreferredLanguageLatestChapter is not null ? "Preferred-language chapters available"
+                                                        : item.FallbackReaderUrl.StartsWith("https://") || item.FallbackReaderUrl.StartsWith("http://")
+                                                            ? "External reader available" : "Availability not verified")"
                                                     OnChoose="() => SelectCatalogManga(item)" />
                             }
                         </MangaSelectionGrid>

@@ -19,15 +19,33 @@
     <div class="mh-recommendation-filters @(forReaders ? "mh-recommendation-filters-shared" : "")">
         @if (!forReaders)
         {
-            <MudAutocomplete T="RecommendationSeedOption" Label="Based on a title" Value="@seed"
-                         ValueChanged="ChangeSeedAsync" Clearable="true" SearchFunc="SearchSeeds"
-                         ToStringFunc="@(item => item?.Title ?? "")" Variant="Variant.Outlined" Dense="true" />
+            <div class="mh-recommendation-seed">
+                <MudAutocomplete T="RecommendationSeedOption" Label="Based on a title" Value="@seed"
+                                 ValueChanged="ChangeSeedAsync" Clearable="true" SearchFunc="SearchSeeds"
+                                 ToStringFunc="@(item => item?.Title ?? "")" Variant="Variant.Outlined" Dense="true"
+                                 PopoverClass="mh-recommendation-autocomplete-popover" />
+            </div>
         }
-        <MudTextField T="string" Label="Genres (comma-separated)" @bind-Value="genres"
-                      MaxLength="240" Variant="Variant.Outlined" Margin="Margin.Dense" />
+        <div class="mh-recommendation-genre-picker">
+            <MudAutocomplete @key="genreInputVersion" @ref="genreInput" T="string" Label="Genres" ValueChanged="AddGenre"
+                             SearchFunc="SearchGenres" DebounceInterval="100" MinCharacters="0" MaxItems="20"
+                             OpenOnFocus="false" CoerceValue="false" Variant="Variant.Outlined" Margin="Margin.Dense"
+                             PopoverClass="mh-recommendation-autocomplete-popover"
+                             Disabled="@(genreOptions.Count == 0 || selectedGenres.Count >= 8)" />
+        </div>
         <MudIconButton Icon="@Icons.Material.Filled.FilterList" aria-label="Apply recommendation filters"
                        title="Apply filters" Disabled="@loading" OnClick="LoadAsync" />
     </div>
+    @if (selectedGenres.Count > 0)
+    {
+        <MudStack Row="true" Wrap="Wrap.Wrap" Spacing="1" aria-label="Selected genres">
+            @foreach (var genre in selectedGenres)
+            {
+                <MudChip @key="genre" T="string" Size="Size.Small" Color="Color.Primary" Variant="Variant.Outlined"
+                         OnClose="@(_ => selectedGenres.Remove(genre))">@genre</MudChip>
+            }
+        </MudStack>
+    }
     @if (loading)
     {
         <MudProgressLinear Indeterminate="true" aria-label="Loading recommendations" />
@@ -66,11 +84,16 @@
     [Parameter] public bool ReadableOnly { get; set; } = true;
     [Parameter] public EventCallback<RecommendationTitle> OnChoose { get; set; }
     private RecommendationSeedOption? seed;
-    private string genres = "";
+    private IReadOnlyList<string> genreOptions = [];
+    private readonly List<string> selectedGenres = [];
+    private MudAutocomplete<string>? genreInput;
+    private int genreInputVersion;
+    private bool focusGenreInput;
     private IReadOnlyList<RecommendationSeedOption> seeds = [];
     private IReadOnlyList<RecommendationPick> picks = [];
     private readonly Dictionary<string, CatalogApiService.DiscoveryAvailability> checkedTitles = new();
     private readonly HashSet<string> checking = [];
+    private readonly HashSet<string> failedChecks = [];
     private readonly CancellationTokenSource lifetime = new();
     private bool? lastReadableOnly;
     private bool loading;
@@ -89,6 +112,30 @@
     private Task<IEnumerable<RecommendationSeedOption>> SearchSeeds(string? query, CancellationToken token) =>
         Task.FromResult(seeds.Where(item => string.IsNullOrWhiteSpace(query)
             || item.Title.Contains(query, StringComparison.OrdinalIgnoreCase)).Take(20));
+
+    private Task<IEnumerable<string>> SearchGenres(string? query, CancellationToken token)
+    {
+        var text = query?.Trim() ?? "";
+        return Task.FromResult<IEnumerable<string>>(genreOptions.Where(genre => genre.Contains(text, StringComparison.OrdinalIgnoreCase)
+                && !selectedGenres.Contains(genre, StringComparer.OrdinalIgnoreCase))
+            .OrderByDescending(genre => genre.StartsWith(text, StringComparison.OrdinalIgnoreCase)));
+    }
+
+    private void AddGenre(string? value)
+    {
+        if (value is null || selectedGenres.Count >= 8 || !genreOptions.Contains(value, StringComparer.Ordinal)
+            || selectedGenres.Contains(value, StringComparer.OrdinalIgnoreCase)) return;
+        selectedGenres.Add(value);
+        genreInputVersion++;
+        focusGenreInput = selectedGenres.Count < 8;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!focusGenreInput || genreInput is null) return;
+        focusGenreInput = false;
+        await genreInput.FocusAsync();
+    }
 
     private Task ChangeSeedAsync(RecommendationSeedOption? value)
     {
@@ -109,10 +156,12 @@
         loading = true;
         failed = false;
         checking.Clear();
+        failedChecks.Clear();
         checkedTitles.Clear();
         picks = [];
         RecommendationResponse? result;
-        try { result = await CatalogApi.GetRecommendationsAsync(Discover, ReadableOnly, forReaders ? null : seed?.Id, genres, forReaders, lifetime.Token); }
+        try { result = await CatalogApi.GetRecommendationsAsync(Discover, ReadableOnly, forReaders ? null : seed?.Id,
+            string.Join(',', selectedGenres), forReaders, lifetime.Token); }
         catch (OperationCanceledException) when (request != version) { return; }
         catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or System.Text.Json.JsonException) { result = null; }
         if (request != version) return;
@@ -121,6 +170,7 @@
         if (result is null) return;
         readerTasteAvailable = result.ReaderTasteAvailable;
         seeds = result.Seeds;
+        genreOptions = result.GenreOptions ?? [];
         picks = result.Picks;
         if (!Discover) return;
         StateHasChanged();
@@ -142,12 +192,14 @@
         if (request != version) return;
         checking.Remove(key);
         if (result is not null) checkedTitles[key] = result;
+        else failedChecks.Add(key);
     }
 
     private string Availability(string key) => checkedTitles.TryGetValue(key, out var result)
         ? !result.Performed ? "No shared language preference" : result.Language is { } language
-            ? $"{language.ToUpperInvariant()} chapters verified" : "No preferred-language chapters found"
-        : checking.Contains(key) ? "Checking chapters..." : "Availability not checked";
+            ? $"{language.ToUpperInvariant()} chapters verified" : "No chapters found in this check"
+        : checking.Contains(key) ? "Checking chapters..." : failedChecks.Contains(key)
+            ? "Availability check failed" : "Availability not checked";
 
     private static string Reason(RecommendationPick pick) => pick.SharedInterest is { } interest
         ? $"Matches reader interest in {interest}" : pick.Reason switch

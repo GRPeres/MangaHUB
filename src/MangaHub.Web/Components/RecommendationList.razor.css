@@ -9,11 +9,15 @@
     grid-template-columns: minmax(0, 1fr) auto;
 }
 
+.mh-recommendation-seed, .mh-recommendation-genre-picker {
+    min-width: 0;
+}
+
 @media (max-width: 500px) {
     .mh-recommendation-filters {
         grid-template-columns: minmax(0, 1fr) auto;
     }
-    .mh-recommendation-filters ::deep .mud-autocomplete {
+    .mh-recommendation-seed {
         grid-column: 1 / -1;
     }
 }

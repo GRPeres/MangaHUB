@@ -2,6 +2,7 @@ using MangaHub.Web.API.DTOs;
 using EmbeddingExport = MangaHub.Core.Dto.EmbeddingExport;
 using EmbeddingImport = MangaHub.Core.Dto.EmbeddingImport;
 using EmbeddingImportResult = MangaHub.Core.Dto.EmbeddingImportResult;
+using EmbeddingCoverage = MangaHub.Core.Dto.EmbeddingCoverage;
 
 namespace MangaHub.Web.API.Services;
 
@@ -9,6 +10,9 @@ public sealed class AdminApiService(ApiHttpClient api)
 {
     public Task<EmbeddingExport?> ExportRecommendationEmbeddingsAsync() =>
         api.GetAsync<EmbeddingExport>("/api/admin/recommendation-embeddings");
+
+    public Task<EmbeddingCoverage?> GetEmbeddingCoverageAsync() =>
+        api.GetAsync<EmbeddingCoverage>("/api/admin/recommendation-embeddings/coverage");
 
     public Task<ApiCallResult<EmbeddingImportResult>> ImportRecommendationEmbeddingsAsync(EmbeddingImport upload) =>
         api.SendWithResultAsync<EmbeddingImport, EmbeddingImportResult>(HttpMethod.Post, "/api/admin/recommendation-embeddings", upload);

@@ -23,6 +23,17 @@ public sealed class RecommendationEmbeddingsController(CurrentUserService curren
         return await ExportPendingAsync(MangaEmbedding.BatchLimit, token);
     }
 
+    [HttpGet("coverage")]
+    public async Task<IActionResult> Coverage(CancellationToken token)
+    {
+        var user = await currentUsers.GetCurrentUserAsync(Request, token);
+        if (user is null) return Unauthorized();
+        if (!CurrentUserService.IsAdmin(user)) return StatusCode(403);
+        Response.Headers.CacheControl = "no-store";
+        var (_, coverage) = await ReadCatalogAsync(0, token);
+        return Ok(coverage);
+    }
+
     [HttpGet("/internal/recommendation-embeddings")]
     public async Task<IActionResult> ExportForEncoder(CancellationToken token)
     {
@@ -33,23 +44,38 @@ public sealed class RecommendationEmbeddingsController(CurrentUserService curren
     private async Task<IActionResult> ExportPendingAsync(int limit, CancellationToken token)
     {
         Response.Headers.CacheControl = "no-store";
+        var (items, coverage) = await ReadCatalogAsync(limit, token);
+        return Ok(new EmbeddingExport(MangaEmbedding.Model, MangaEmbedding.Dimensions, coverage.Pending, items));
+    }
 
-        var catalog = await db.MangaEntries.AsNoTracking().Where(row => row.Description != "")
+    private async Task<(List<EmbeddingExportItem> Items, EmbeddingCoverage Coverage)> ReadCatalogAsync(int limit, CancellationToken token)
+    {
+        var catalog = await db.MangaEntries.AsNoTracking()
             .OrderBy(row => row.Id).Select(row => new { row.Id, row.Title, row.Description, row.Category,
                 row.RecommendationEmbeddingModel, row.RecommendationEmbeddingFingerprint,
                 Bytes = row.RecommendationEmbedding == null ? 0 : row.RecommendationEmbedding.Length }).ToListAsync(token);
         var pending = 0;
+        var ready = 0;
+        var noSynopsis = 0;
         var items = new List<EmbeddingExportItem>();
         foreach (var row in catalog)
         {
-            if (MangaEmbedding.Input(row.Description, row.Category) is not { } text) continue;
+            if (MangaEmbedding.Input(row.Description, row.Category) is not { } text)
+            {
+                noSynopsis++;
+                continue;
+            }
             var fingerprint = MangaEmbedding.Fingerprint(text);
             if (row.RecommendationEmbeddingModel == MangaEmbedding.Model && row.RecommendationEmbeddingFingerprint == fingerprint
-                && row.Bytes == MangaEmbedding.Dimensions * sizeof(float)) continue;
+                && row.Bytes == MangaEmbedding.Dimensions * sizeof(float))
+            {
+                ready++;
+                continue;
+            }
             pending++;
             if (items.Count < limit) items.Add(new(row.Id, row.Title, fingerprint, text));
         }
-        return Ok(new EmbeddingExport(MangaEmbedding.Model, MangaEmbedding.Dimensions, pending, items));
+        return (items, new(ready, pending, noSynopsis));
     }
 
     [HttpPost]

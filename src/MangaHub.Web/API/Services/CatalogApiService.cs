@@ -7,8 +7,8 @@ namespace MangaHub.Web.API.Services;
 public sealed class CatalogApiService(ApiHttpClient api, AppRefreshService refreshes)
 {
     public Task<RecommendationResponse?> GetRecommendationsAsync(bool discover, bool readableOnly,
-        Guid? basedOn, string genres, bool forReaders, CancellationToken cancellationToken) =>
-        api.GetAsync<RecommendationResponse>($"/api/recommendations?discover={discover}&readableOnly={readableOnly}&forReaders={forReaders}&genres={Uri.EscapeDataString(genres)}"
+        Guid? basedOn, string genres, bool forReaders, CancellationToken cancellationToken, bool compareVectors = false) =>
+        api.GetAsync<RecommendationResponse>($"/api/recommendations?discover={discover}&readableOnly={readableOnly}&forReaders={forReaders}&compareVectors={compareVectors}&genres={Uri.EscapeDataString(genres)}"
             + (basedOn.HasValue ? $"&basedOn={basedOn:D}" : ""), cancellationToken);
 
     public sealed record DiscoveryAvailability(string? Language, bool Performed);

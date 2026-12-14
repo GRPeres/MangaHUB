@@ -14,53 +14,46 @@
 
                 <MudGrid Spacing="3">
                     <MudItem xs="12" md="6">
-                        <div class="mh-metadata-title-anchor">
-                            <MangaDebouncedSearch @bind-Value="title"
-                                                  Label="Title"
-                                                  AriaLabel="Search metadata by manga title"
-                                                  IsLoading="@(isSearchingMetadata || isMatchingMangaDex)"
-                                                  Disabled="@isSaving"
-                                                  OnSearch="SearchMetadata" />
-
-                            <MudPopover Open="@(isSearchingMetadata || metadataResults.Count > 0 || !string.IsNullOrWhiteSpace(metadataMessage))"
-                                        AnchorOrigin="Origin.BottomLeft"
-                                        TransformOrigin="Origin.TopLeft"
-                                        Class="mh-metadata-suggestions-popover">
-                                <MudPaper Elevation="8" Outlined="true" Class="pa-2 mh-metadata-suggestions">
-                                    <MudStack Spacing="1">
-                                        <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween">
-                                            <MudText Typo="Typo.caption" Color="Color.Secondary">Metadata suggestions</MudText>
-                                            @if (isSearchingMetadata)
-                                            {
-                                                <MudProgressCircular Indeterminate="true" Size="Size.Small" Color="Color.Secondary" />
-                                            }
-                                        </MudStack>
-                                        @if (metadataResults.Count > 0)
-                                        {
-                                            @foreach (var item in metadataResults.Take(5))
-                                            {
-                                                var alternate = GetAlternateTitles(item);
-                                                <MangaSelectionCard Title="@item.Title" CoverUrl="@item.CoverUrl" Subtitle="@item.Authors"
-                                                    Category="@item.Category" Synopsis="@item.Description" Year="@item.FirstPublishYear"
-                                                    Format="@item.MediaType" PublishingStatus="@item.PublishingStatus" ChapterCount="@item.ChapterCount"
-                                                    Status="@string.Join(" / ", item.LinkedSources ?? [item.Source])"
-                                                    Detail="@(alternate.Count > 0 ? $"Also known as: {string.Join(" / ", alternate.Take(2))}" : null)"
-                                                    ActionLabel="Use metadata" Disabled="@isMatchingMangaDex" OnChoose="() => ApplyMetadata(item)" />
-                                            }
-
-                                        }
-                                        else if (!isSearchingMetadata)
-                                        {
-                                            <MudText Typo="Typo.caption" Color="Color.Secondary">@metadataMessage</MudText>
-                                        }
-                                    </MudStack>
-                                </MudPaper>
-                            </MudPopover>
-                        </div>
+                        <MangaDebouncedSearch @bind-Value="title"
+                                              Label="Title"
+                                              AriaLabel="Search metadata by manga title"
+                                              IsLoading="@(isSearchingMetadata || isMatchingMangaDex)"
+                                              Disabled="@isSaving"
+                                              OnSearch="SearchMetadata" />
                     </MudItem>
                     <MudItem xs="12" md="6">
                         <MudTextField T="string" @bind-Value="authors" Label="Authors" Variant="Variant.Outlined" />
                     </MudItem>
+                    @if (isSearchingMetadata || metadataResults.Count > 0 || !string.IsNullOrWhiteSpace(metadataMessage))
+                    {
+                        <MudItem xs="12">
+                            <section aria-labelledby="catalog-metadata-suggestions-title">
+                                <MudStack Spacing="1">
+                                    <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
+                                        <MudText id="catalog-metadata-suggestions-title" Typo="Typo.subtitle2">Metadata suggestions</MudText>
+                                        @if (isSearchingMetadata)
+                                        {
+                                            <MudProgressCircular Indeterminate="true" Size="Size.Small" Color="Color.Secondary" aria-label="Searching metadata" />
+                                        }
+                                    </MudStack>
+                                    @foreach (var item in metadataResults.Take(5))
+                                    {
+                                        var alternate = GetAlternateTitles(item);
+                                        <MangaSelectionCard @key="(item.Source, item.SourceId)" Title="@item.Title" CoverUrl="@item.CoverUrl" Subtitle="@item.Authors"
+                                            Category="@item.Category" Synopsis="@item.Description" Year="@item.FirstPublishYear"
+                                            Format="@item.MediaType" PublishingStatus="@item.PublishingStatus" ChapterCount="@item.ChapterCount"
+                                            Status="@string.Join(" / ", item.LinkedSources ?? [item.Source])"
+                                            Detail="@(alternate.Count > 0 ? $"Also known as: {string.Join(" / ", alternate.Take(2))}" : null)"
+                                            ActionLabel="Use metadata" Disabled="@isMatchingMangaDex" OnChoose="() => ApplyMetadata(item)" />
+                                    }
+                                    @if (!isSearchingMetadata && metadataResults.Count == 0)
+                                    {
+                                        <MudText Typo="Typo.caption" Color="Color.Secondary" role="status">@metadataMessage</MudText>
+                                    }
+                                </MudStack>
+                            </section>
+                        </MudItem>
+                    }
                     <MudItem xs="12" md="4">
                         <MudTextField T="string" @bind-Value="category" Label="Type / category" Variant="Variant.Outlined" />
                     </MudItem>

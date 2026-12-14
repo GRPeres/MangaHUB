@@ -5,3 +5,4 @@ public sealed record EmbeddingExportItem(Guid Id, string Title, string Fingerpri
 public sealed record EmbeddingImport(string Model, int Dimensions, List<EmbeddingImportItem> Items);
 public sealed record EmbeddingImportItem(Guid Id, string Fingerprint, float[] Vector);
 public sealed record EmbeddingImportResult(int Imported, int StaleOrMissing, int Invalid);
+public sealed record EmbeddingCoverage(int Ready, int Pending, int NoSynopsis);

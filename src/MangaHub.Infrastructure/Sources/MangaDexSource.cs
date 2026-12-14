@@ -10,6 +10,30 @@ namespace MangaHub.Infrastructure.Sources;
 public sealed class MangaDexSource(HttpClient httpClient, IOptions<MangaHubOptions> options, IMemoryCache cache) : IMangaSource, IMangaDexCatalogLookup
 {
     public string Name => "mangadex";
+    public bool DiscoveryEnabled => options.Value.MangaDexEnabled;
+
+    private sealed record DiscoveryTag(string Id, string Name, string Group);
+
+    private async Task<IReadOnlyList<DiscoveryTag>> GetDiscoveryTagsAsync(CancellationToken token)
+    {
+        if (!options.Value.MangaDexEnabled) return [];
+        return (await cache.GetOrCreateAsync("mangadex:discovery:tag-list", async entry =>
+        {
+            entry.AbsoluteExpirationRelativeToNow = TimeSpan.FromDays(1);
+            using var list = JsonDocument.Parse(await httpClient.GetStringAsync("/manga/tag", token));
+            return list.RootElement.GetProperty("data").EnumerateArray().Select(item =>
+            {
+                var attributes = item.GetProperty("attributes");
+                return new DiscoveryTag(ReadString(item, "id"), ReadLocalized(attributes.GetProperty("name")),
+                    ReadString(attributes, "group"));
+            }).ToArray();
+        })) ?? [];
+    }
+
+    public async Task<string[]> GetDiscoveryGenresAsync(CancellationToken token) =>
+        (await GetDiscoveryTagsAsync(token)).Where(tag => tag.Group == "genre")
+            .Select(tag => tag.Name).Where(name => name.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase)
+            .Order(StringComparer.OrdinalIgnoreCase).ToArray();
 
     public async Task<IReadOnlyList<(RecommendationTitle Title, RecommendationFeatures Features)>> DiscoverAsync(
         IReadOnlyCollection<string> genres, IReadOnlyCollection<string> seedTags, CancellationToken token, int limit = 100)
@@ -18,16 +42,11 @@ public sealed class MangaDexSource(HttpClient httpClient, IOptions<MangaHubOptio
         var query = $"/manga?limit={Math.Clamp(limit, 1, 100)}&order[followedCount]=desc&includes[]=cover_art&includes[]=author";
         if (genres.Count > 0 || seedTags.Count > 0)
         {
-            var tags = await cache.GetOrCreateAsync("mangadex:discovery:tags", async entry =>
-            {
-                entry.AbsoluteExpirationRelativeToNow = TimeSpan.FromDays(1);
-                using var list = JsonDocument.Parse(await httpClient.GetStringAsync("/manga/tag", token));
-                return list.RootElement.GetProperty("data").EnumerateArray()
-                    .Select(tag => (Id: ReadString(tag, "id"), Name: ReadLocalized(tag.GetProperty("attributes").GetProperty("name"))))
-                    .ToLookup(tag => tag.Name, tag => tag.Id, StringComparer.OrdinalIgnoreCase);
-            });
+            var tags = await GetDiscoveryTagsAsync(token);
             var names = genres.Count > 0 ? genres : seedTags;
-            var ids = names.SelectMany(name => tags![name]).Distinct().Order(StringComparer.Ordinal).Take(8);
+            var ids = tags.Where(tag => (genres.Count == 0 || tag.Group == "genre")
+                    && names.Contains(tag.Name, StringComparer.OrdinalIgnoreCase))
+                .Select(tag => tag.Id).Distinct().Order(StringComparer.Ordinal).Take(8);
             query += "&includedTagsMode=" + (genres.Count > 0 ? "AND" : "OR")
                 + string.Concat(ids.Select(id => "&includedTags[]=" + Uri.EscapeDataString(id)));
         }
@@ -70,18 +89,22 @@ public sealed class MangaDexSource(HttpClient httpClient, IOptions<MangaHubOptio
     public async Task<string?> CheckDiscoveryLanguageAsync(Guid id, IReadOnlyList<string> languages, CancellationToken token)
     {
         if (!options.Value.MangaDexEnabled) return null;
-        var query = $"/manga/{id:D}/feed?limit=10&includeExternalUrl=0&includeEmptyPages=0&includeFuturePublishAt=0"
-            + string.Concat(languages.Select(language => "&translatedLanguage[]=" + Uri.EscapeDataString(language)));
-        return await cache.GetOrCreateAsync("mangadex:discovery:availability:" + query, async entry =>
+        foreach (var language in languages.Take(4))
         {
-            entry.AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(30);
-            using var document = JsonDocument.Parse(await httpClient.GetStringAsync(query, token));
-            var available = document.RootElement.GetProperty("data").EnumerateArray()
-                .Select(item => item.GetProperty("attributes"))
-                .Where(chapter => ReadInt(chapter, "pages") > 0 && ReadString(chapter, "externalUrl").Length == 0)
-                .Select(chapter => ReadString(chapter, "translatedLanguage")).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            return languages.FirstOrDefault(available.Contains);
-        });
+            var query = $"/manga/{id:D}/feed?limit=10&includeExternalUrl=0&includeEmptyPages=0&includeUnavailable=0&includeFuturePublishAt=0"
+                + "&translatedLanguage[]=" + Uri.EscapeDataString(language);
+            var found = await cache.GetOrCreateAsync("mangadex:discovery:availability:" + query, async entry =>
+            {
+                entry.AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(30);
+                using var document = JsonDocument.Parse(await httpClient.GetStringAsync(query, token));
+                return document.RootElement.GetProperty("data").EnumerateArray()
+                    .Select(item => item.GetProperty("attributes"))
+                    .Any(chapter => ReadInt(chapter, "pages") > 0 && ReadString(chapter, "externalUrl").Length == 0
+                        && string.Equals(ReadString(chapter, "translatedLanguage"), language, StringComparison.OrdinalIgnoreCase));
+            });
+            if (found) return language;
+        }
+        return null;
     }
 
     public async Task<IReadOnlyList<MangaSearchResult>> SearchAsync(string query, CancellationToken cancellationToken)

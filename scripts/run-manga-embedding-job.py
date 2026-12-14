@@ -8,6 +8,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 from threading import Event
+from time import monotonic
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
@@ -18,21 +19,40 @@ MAX_RESPONSE_BYTES = 128 * 1024
 RECHECK_SECONDS = 300
 
 
-def can_start(meminfo, pressure, minimum_kib=MIN_AVAILABLE_KIB):
+def parse_headroom(meminfo, pressure):
     try:
         available = next(int(line.split()[1]) for line in meminfo.splitlines() if line.startswith("MemAvailable:"))
         avg10 = next(float(field.split("=")[1]) for line in pressure.splitlines()
                      if line.startswith("some ") for field in line.split() if field.startswith("avg10="))
-        return available >= minimum_kib and 0 <= avg10 < MAX_PRESSURE_AVG10
+        return available, avg10
     except (StopIteration, ValueError, IndexError):
-        return False
+        return None
+
+
+def can_start(meminfo, pressure, minimum_kib=MIN_AVAILABLE_KIB):
+    metrics = parse_headroom(meminfo, pressure)
+    return metrics is not None and metrics[0] >= minimum_kib and 0 <= metrics[1] < MAX_PRESSURE_AVG10
+
+
+def read_headroom():
+    try:
+        return parse_headroom(Path("/proc/meminfo").read_text(), Path("/proc/pressure/memory").read_text())
+    except OSError:
+        return None
 
 
 def host_has_headroom(minimum):
-    try:
-        return can_start(Path("/proc/meminfo").read_text(), Path("/proc/pressure/memory").read_text(), minimum)
-    except OSError:
-        return False
+    metrics = read_headroom()
+    return metrics is not None and metrics[0] >= minimum and 0 <= metrics[1] < MAX_PRESSURE_AVG10
+
+
+def describe_headroom(minimum):
+    metrics = read_headroom()
+    if metrics is None:
+        return "Unable to read host MemAvailable or memory pressure."
+    available, pressure = metrics
+    return (f"Available: {available / 1024:.0f} MiB (need {minimum / 1024:.0f}); "
+            f"memory PSI avg10: {pressure:.2f}% (need < {MAX_PRESSURE_AVG10:.2f}%).")
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -100,11 +120,14 @@ def main():
     signal.signal(signal.SIGTERM, lambda *_: stopped.set())
     signal.signal(signal.SIGINT, lambda *_: stopped.set())
     last_status = None
+    next_wait_log = 0
     while not stopped.is_set():
         try:
             status = run_batch(url, token, minimum, stopped)
-            if status == "waiting" and last_status != status and not stopped.is_set():
-                print("Waiting for host memory headroom and low memory pressure.", flush=True)
+            now = monotonic()
+            if status == "waiting" and (last_status != status or now >= next_wait_log) and not stopped.is_set():
+                print(f"Waiting for host memory headroom and low memory pressure. {describe_headroom(minimum)}", flush=True)
+                next_wait_log = now + 1800
             last_status = status
         except (HTTPError, URLError, OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
             # Avoid printing URLs, payloads, or credentials into container logs.

@@ -1,4 +1,4 @@
-const CACHE_NAME = "mangahub-app-v363";
+const CACHE_NAME = "mangahub-app-v366";
 const APP_SHELL = [
   "/",
   "/index.html",

@@ -12,7 +12,9 @@ public sealed record RecommendationPick(RecommendationTitle Title, Recommendatio
     string? RelatedTitle, bool PossibleDuplicate, string? SharedInterest = null);
 
 public sealed record RecommendationResponse(IReadOnlyList<RecommendationPick> Picks,
-    IReadOnlyList<RecommendationSeedOption> Seeds, bool ReaderTasteAvailable = true);
+    IReadOnlyList<RecommendationSeedOption> Seeds, bool ReaderTasteAvailable = true,
+    IReadOnlyList<string>? GenreOptions = null, IReadOnlyList<RecommendationPick>? WithoutVectors = null,
+    bool? SeedHasVector = null);
 
 public sealed record RecommendationSeedOption(Guid Id, string Title);
 public sealed record CatalogTastePreference(bool Enabled);

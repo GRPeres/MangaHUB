@@ -42,6 +42,21 @@ jobs:
       - name: Run tests
         run: dotnet test MangaHub.sln --configuration Release
 
+      - name: Publish browser test build
+        run: dotnet publish src/MangaHub.Web --configuration Release --output .artifacts/browser-wwwroot
+
+      - name: Set up Node for browser tests
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Test mobile browser flows
+        working-directory: tests/browser
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+          npm test
+
   publish:
     name: Publish ${{ matrix.name }}
     needs: test

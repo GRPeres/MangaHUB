@@ -11,6 +11,12 @@ spec.loader.exec_module(job)
 
 
 class EmbeddingJobTests(unittest.TestCase):
+    def test_deferral_diagnostics_report_current_and_required_headroom(self):
+        with patch.object(job, "read_headroom", return_value=(910640, 0.2)):
+            message = job.describe_headroom(job.MIN_AVAILABLE_KIB)
+        self.assertIn("889 MiB (need 1536)", message)
+        self.assertIn("0.20% (need < 1.00%)", message)
+
     def test_checks_available_ram_not_total_and_fails_closed_without_psi(self):
         quiet = "some avg10=0.10 avg60=0.04 avg300=0.00 total=1"
         busy = "some avg10=1.00 avg60=0.04 avg300=0.00 total=1"

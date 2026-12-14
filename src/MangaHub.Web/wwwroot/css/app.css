@@ -189,6 +189,10 @@ a {
     z-index: 1500;
 }
 
+.mud-popover.mh-recommendation-autocomplete-popover {
+    z-index: 1510;
+}
+
 .mh-modal {
     background: var(--mud-palette-surface);
     border: 1px solid var(--mud-palette-divider);

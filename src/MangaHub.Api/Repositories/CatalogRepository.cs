@@ -45,6 +45,8 @@ public sealed class CatalogRepository(MangaHubDbContext db)
     public async Task<List<CatalogMangaResponse>> SearchAsync(Guid userId, string? queryText, string preferredLanguage, int offset, int limit, bool readableOnly, CancellationToken cancellationToken)
     {
         var languageCodes = LanguagePreferences.Parse(preferredLanguage).ToArray();
+        var preferredChapters = CatalogReadability.PreferredChapters(db, languageCodes);
+        var externalReaders = CatalogReadability.ExternalReaders(db);
         var shelfIds = db.UserMangaEntries
             .Where(x => x.UserId == userId)
             .Select(x => x.MangaEntryId);
@@ -57,9 +59,8 @@ public sealed class CatalogRepository(MangaHubDbContext db)
 
         if (readableOnly)
         {
-            query = query.Where(x => x.MangaDexId != ""
-                || x.FallbackReaderUrl.StartsWith("https://")
-                || x.FallbackReaderUrl.StartsWith("http://"));
+            query = query.Where(x => externalReaders.Contains(x.Id)
+                || (x.MangaDexId != "" && preferredChapters.Any(row => row.MangaEntryId == x.Id)));
         }
 
         return await query
@@ -97,7 +98,7 @@ public sealed class CatalogRepository(MangaHubDbContext db)
                 shelfIds.Contains(x.Id),
                 x.FallbackReaderUrl,
                 x.ReaderPreference,
-                db.MangaDexLanguageLatestChapters.Where(latest => latest.MangaEntryId == x.Id && languageCodes.Contains(latest.Language))
+                preferredChapters.Where(latest => x.MangaDexId != "" && latest.MangaEntryId == x.Id)
                     .Select(latest => (decimal?)latest.LatestChapter).Max()))
             .ToListAsync(cancellationToken);
     }
