@@ -20,9 +20,9 @@ def serve_model(pipe, name):
     from engine import Engine
     model = Engine(name)
     while pipe.poll(120):
-        data, lang = pipe.recv()
+        data, direction = pipe.recv()
         try:
-            pipe.send(model.extract(data, lang))
+            pipe.send(model.extract(data, direction))
         except (ValueError, OSError):
             pipe.send(None)
 
@@ -38,7 +38,7 @@ class Worker:
             self.pipe.close()
             self.process = None
 
-    def run(self, data, lang, name):
+    def run(self, data, direction, name):
         start = time.monotonic()
         cold = not self.process or not self.process.is_alive() or name != self.name
         if cold:
@@ -49,7 +49,7 @@ class Worker:
             self.process.start()
             child.close()
         try:
-            self.pipe.send((data, lang))
+            self.pipe.send((data, direction))
             if not self.pipe.poll(59):
                 self.stop()
                 return 504, "OCR exceeded the page timeout"
@@ -71,13 +71,14 @@ class Handler(BaseHTTPRequestHandler):
         if not hmac.compare_digest(self.headers.get('Authorization',''), 'Bearer ' + TOKEN):
             return self.send_error(403)
         size = int(self.headers.get('Content-Length', '0'))
-        if not 0 < size <= 16*1024**2 or name not in ('small','manga','korean'):
+        direction = self.headers.get('Reading-Direction','auto')
+        if direction not in ('rtl','ltr','auto') or not 0 < size <= 16*1024**2 or name not in ('small','manga','korean','hybrid'):
             return self.send_error(400)
         data = self.rfile.read(size)
         if pressure():
             worker.stop()
             return self.send_error(429)
-        code, result = worker.run(data, self.headers.get('Language'), name)
+        code, result = worker.run(data, direction, name)
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
         self.end_headers()

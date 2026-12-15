@@ -12,6 +12,8 @@ public partial class Extraction
     private LabPage? delete;
     private string? error;
     private string engine = "";
+    private string direction = "auto";
+    private IEnumerable<LabResult> Results => preview?.Results.Where(r => r.Direction == direction) ?? [];
     private int index, selected, zoom = 100;
     private bool boxes = true, numbers = true, confidence, bubbles, dirty, loading, referenceView, polling;
     private readonly CancellationTokenSource lifetime = new();
@@ -20,7 +22,7 @@ public partial class Extraction
     private static readonly string[] Axes = ["Left", "Top", "Width", "Height"];
     private bool Busy => run?.State is "Running" or "Queued" or "Waiting for memory";
     private bool Locked => Busy || dirty || loading || engine == "" || preview == null;
-    private static string Label(string name) => name switch { "small" => "PP-OCRv6 Small", "manga" => "PP-OCRv6 Manga", _ => "Korean v5" };
+    private static string Label(string name) => name switch { "small" => "PP-OCRv6 Small", "hybrid" => "Manga + multilingual", "manga" => "PP-OCRv6 Manga", _ => "Korean v5" };
     private static string Position(LabRegion r) => FormattableString.Invariant($"left:{100 * r.Bounds[0]}%;top:{100 * r.Bounds[1]}%;width:{100 * r.Bounds[2]}%;height:{100 * r.Bounds[3]}%");
 
     protected override async Task OnInitializedAsync()
@@ -46,7 +48,7 @@ public partial class Extraction
         loading = true;
         try
         {
-            var response = await Api.Start(new(chapter!.Id, index, mode, engine));
+            var response = await Api.Start(new(chapter!.Id, index, mode, engine, direction));
             if (!response.Success) { error = response.Error; return; }
             run = response.Value;
             _ = Poll();
@@ -100,8 +102,12 @@ public partial class Extraction
     }
 
     private void Show(string name) { engine = name; Reset(); }
-    private void Reset() => SetRegions(preview?.Results.FirstOrDefault(r => r.Engine == engine)?.Output.Regions ?? [], false);
-    private void ReadReference() => SetRegions(preview!.Reference!.Regions, true);
+    private void Reset() => SetRegions(Results.FirstOrDefault(r => r.Engine == engine)?.Output.Regions ?? [], false);
+    private void ReadReference()
+    {
+        direction = preview!.Reference!.Direction;
+        SetRegions(preview.Reference.Regions, true);
+    }
     private void SetRegions(LabRegion[] source, bool reference)
     {
         referenceView = reference;
@@ -149,7 +155,7 @@ public partial class Extraction
 
     private async Task Save()
     {
-        var reference = new LabReference(preview!.Page, regions.Select(r => r with { Confidence = null, Polygons = null }).ToArray());
+        var reference = new LabReference(preview!.Page, regions.Select(r => r with { Confidence = null, Polygons = null }).ToArray(), direction);
         var response = await Api.Save(reference);
         if (!response.Success) { error = response.Error; return; }
         error = null;

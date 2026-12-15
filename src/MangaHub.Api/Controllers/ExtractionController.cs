@@ -47,6 +47,7 @@ public sealed class ExtractionController(CurrentUserService users, ExtractionRep
 
     [HttpPost("run")]
     public IActionResult Start(LabRequest request) =>
+        request.Direction is not ("auto" or "rtl" or "ltr") ||
         request.Mode is not ("page" or "chapter" or "compare" or "benchmark") ? BadRequest() :
         worker.Start(request) is { } run ? Ok(run) : Conflict("Another extraction is running.");
 
@@ -61,6 +62,7 @@ public sealed class ExtractionController(CurrentUserService users, ExtractionRep
     public async Task<IActionResult> Save(LabReference reference, CancellationToken ct)
     {
         var page = reference.Page;
+        if (reference.Direction is not ("auto" or "rtl" or "ltr")) return BadRequest();
         if (reference.Regions.Length > 500 || reference.Regions.Any(r => r is null ||
             r.Text is null || r.Text.Length > 4096 || r.Bounds is not [>= 0, >= 0, > 0, > 0] ||
             r.Bounds[0] + r.Bounds[2] > 1.000001 || r.Bounds[1] + r.Bounds[3] > 1.000001 ||

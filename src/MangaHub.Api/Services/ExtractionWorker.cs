@@ -130,14 +130,15 @@ public sealed class ExtractionWorker(IServiceScopeFactory scopes, IHttpClientFac
             var (page, image) = await repo.Read(item.Chapter.Id, item.Index, ct);
             if (item.Reference != null && item.Reference.Page != page)
                 throw new LabException($"Reference changed: {item.Chapter.Title}, page {item.Index + 1}. Review again.");
-            var key = ExtractionRepository.ResultKey(page) + item.Engine;
+            var direction = item.Reference?.Direction ?? req.Direction;
+            var key = ExtractionRepository.ResultKey(page) + direction + "/" + item.Engine;
             var result = (await repo.List<LabResult>("result", key, ct)).FirstOrDefault();
             if (result == null || req.Mode == "benchmark")
             {
                 while (true)
                 {
                     using var body = new ByteArrayContent(image.Bytes);
-                    body.Headers.Add("Language", item.Chapter.Language);
+                    body.Headers.Add("Reading-Direction", direction);
                     using var response = await client.PostAsync("http://mangahub-ocr:8094/" + item.Engine, body, ct);
                     if ((int)response.StatusCode == 429)
                     {
@@ -155,7 +156,7 @@ public sealed class ExtractionWorker(IServiceScopeFactory scopes, IHttpClientFac
                             _ => $"OCR returned HTTP {(int)response.StatusCode}."
                         });
                     var output = await response.Content.ReadFromJsonAsync<LabOutput>(ct) ?? throw new InvalidDataException();
-                    result = new(page, item.Chapter.Language, item.Chapter.Quality, item.Engine, ExtractionRepository.Version, output);
+                    result = new(page, item.Chapter.Language, item.Chapter.Quality, item.Engine, ExtractionRepository.Version, output, direction);
                     await repo.Put("result", key, result, ct);
                     break;
                 }

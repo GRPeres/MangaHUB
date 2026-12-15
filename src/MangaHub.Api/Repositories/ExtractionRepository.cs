@@ -9,7 +9,7 @@ namespace MangaHub.Api.Repositories;
 public sealed class ExtractionRepository(MangaHubDbContext db, IConfiguration config)
 {
     private string Root => config["MangaHub:Extraction:CachePath"] ?? config["MangaHub:MangaDexCachePath"]!;
-    public const string Version = "ocr-1";
+    public const string Version = "ocr-2";
     public bool Enabled => config["MangaHub:Extraction:Token"]?.Length >= 32 &&
         !string.IsNullOrWhiteSpace(Root) && config.GetValue<bool>("MangaHub:Extraction:Enabled");
 
@@ -46,10 +46,10 @@ public sealed class ExtractionRepository(MangaHubDbContext db, IConfiguration co
 
     public static string[] Engines(string language) => language switch
     {
-        "ja" or "zh" or "zh-hk" or "zh-cn" or "zh-tw" => ["small", "manga"],
+        "ja" or "zh" or "zh-hk" or "zh-cn" or "zh-tw" => ["small", "hybrid", "manga"],
         "ko" => ["korean"],
         "es" or "es-la" or "en" or "pt" or "pt-br" or "fr" or "de" or "it" or "id" or "vi"
-            or "pl" or "nl" or "tr" or "ro" or "hu" or "cs" or "sv" or "fi" or "da" => ["small"],
+            or "pl" or "nl" or "tr" or "ro" or "hu" or "cs" or "sv" or "fi" or "da" => ["small", "hybrid"],
         _ => []
     };
 

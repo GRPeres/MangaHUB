@@ -82,7 +82,12 @@ if __name__ == "__main__":
         call('/run',args,409)
         assert wait()['state']=='Completed',call('/run')
         preview = call(page+'0')
-        assert len(preview['results']) == (2 if language=='ja' else 1)
+        assert len(preview['results']) == (3 if language=='ja' else 2)
+        assert any(r['engine']=='hybrid' for r in preview['results'])
+        call('/run',dict(args,direction='invalid'),400)
+        call('/run',dict(args,mode='page',direction='ltr'))
+        assert wait()['state']=='Completed'
+        assert {r['direction'] for r in call(page+'0')['results']} == {'auto','ltr'}
         for result in preview['results']:
             output = result['output']
             print(result['engine'], output['elapsedMs'], output['peakMiB'], output['cold'])

@@ -37,6 +37,11 @@
                     @foreach (var c in state.Chapters.Where(c=>c.Series==chapter.Series))
                     { <option value="@c.Id">@c.Number · @c.Language · @c.Quality @(c.Archived?"(archive)":"")</option> }
                 </select></label>
+                <label>Reading order<select @bind="direction" @bind:after="Reset">
+                    <option value="auto">Auto (page shape)</option>
+                    <option value="rtl">Right to left</option>
+                    <option value="ltr">Left to right</option>
+                </select></label>
                 <label>Engine<select @bind="engine" @bind:after="Reset">
                     @foreach (var name in chapter.Engines) { <option value="@name">@Label(name)</option> }
                 </select></label>
@@ -95,7 +100,7 @@
         @if (preview != null)
         {
             <div class="toolbar">
-                @foreach (var r in preview.Results)
+                @foreach (var r in Results)
                 {
                     <MudButton Disabled="@dirty" Variant="@(engine==r.Engine?Variant.Filled:Variant.Outlined)" OnClick="()=>Show(r.Engine)">
                         @Label(r.Engine) · @r.Output.Regions.Length regions · @r.Output.ElapsedMs ms @(r.Output.Cold?"cold":"warm") · @r.Output.PeakMiB MiB
@@ -129,7 +134,7 @@
                     <header><h2>@(referenceView?"Reference":"Regions") (@regions.Count)</h2>
                         <MudIconButton Icon="@Icons.Material.Filled.Add" OnClick="Add" aria-label="Add region"/>
                     </header>
-                    @if (regions.Count==0) { <p>@(referenceView || preview.Results.Any(x=>x.Engine==engine)?"No text detected.":"Not extracted yet.")</p> }
+                    @if (regions.Count==0) { <p>@(referenceView || Results.Any(x=>x.Engine==engine)?"No text detected.":"Not extracted yet.")</p> }
                     <div class="regions">
                         @foreach (var r in regions.OrderBy(r=>r.ReadingOrder))
                         {
@@ -159,7 +164,7 @@
                         </details>
                     }
                     <div class="toolbar">
-                        <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(Busy || loading || (!dirty && !preview.Results.Any(x=>x.Engine==engine)))" OnClick="Save">Save reviewed page</MudButton>
+                        <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(Busy || loading || (!dirty && !Results.Any(x=>x.Engine==engine)))" OnClick="Save">Save reviewed page</MudButton>
                         @if(dirty) { <MudButton OnClick="Reset">Discard edits</MudButton> }
                     </div>
                 </aside>

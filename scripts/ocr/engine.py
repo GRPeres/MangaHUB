@@ -63,23 +63,104 @@ def recognize(model, alphabet, crop):
     return ''.join(alphabet[i] for i in indices[keep]), float(predictions.max(axis=1)[keep].mean())
 
 
-def group(lines, rtl):
+def bubble_ids(image, lines):
+    """Find enclosed light/dark interiors. Keep ink holes and open balloons unassigned."""
+    height, width = image.shape[:2]
+    scale = min(1., 1200 / width, 3200 / height)
+    size = (max(1, round(width*scale)), max(1, round(height*scale)))
+    gray = cv2.cvtColor(cv2.resize(image, size), cv2.COLOR_BGR2GRAY)
+    rows, cols = gray.shape
+    labels = [None] * len(lines)
+    for dark in (False, True):
+        mask = (gray < 45 if dark else gray > 210).astype(np.uint8)
+        # Seal small breaks in the outline before identifying the interior.
+        mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+        _, ids, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=4)
+        for i, ((x, y, w, h), *_) in enumerate(lines):
+            if labels[i] is not None:
+                continue
+            roi = ids[int(y*scale):int((y+h)*scale), int(x*scale):int((x+w)*scale)]
+            if not roi.size:
+                continue
+            values, counts = np.unique(roi[roi != 0], return_counts=True)
+            if not len(values) or counts.max() < roi.size * .24:
+                continue
+            label = values[counts.argmax()]
+            a, b, cw, ch, area = stats[label]
+            if a == 0 or b == 0 or a+cw >= cols or b+ch >= rows:
+                continue
+            if (cw >= w*scale*.85 and ch >= h*scale*.85 and area >= roi.size*.9
+                    and area >= cw*ch*.25 and cw*ch < min(cols*rows*.28, cols**2*.36)):
+                labels[i] = (dark, int(label))
+    return labels
+
+
+def join_words(lines, interiors):
+    """Re-crop split words together before CTC decoding to avoid duplicate edge letters."""
+    rows, owners = [], []
+    for line, owner in sorted(zip(lines, interiors), key=lambda p: p[0][0][0]):
+        (x, y, w, h), _, _, poly = line
+        if owner and w >= h:
+            for j in reversed(range(len(rows))):
+                (a,b,c,d), _, _, points = rows[j]
+                if (owners[j] == owner and c >= d and abs(y+h/2-b-d/2) < .35*max(h,d)
+                        and -min(w,c)*.4 <= x-a-c <= max(h,d)*1.5):
+                    top = min(y,b)
+                    hull = cv2.convexHull(np.vstack([points,poly]).astype(np.float32)).reshape(-1,2)
+                    rows[j] = ((a,top,max(x+w,a+c)-a,max(y+h,b+d)-top), "", 0., hull)
+                    break
+            else:
+                rows.append(line)
+                owners.append(owner)
+            continue
+        rows.append(line)
+        owners.append(owner)
+    return rows, owners
+
+
+def group(lines, rtl, interiors=None):
+    if interiors is None:
+        interiors = [None]*len(lines)
     groups = []
-    for line in sorted(lines, key=lambda r: r[0][1]):
+    owners = []
+    for line, owner in sorted(zip(lines, interiors), key=lambda pair: pair[0][0][1]):
         (x, y, w, h), *_ = line
-        for g in reversed(groups):
+        for j in reversed(range(len(groups))):
+            g = groups[j]
+            if owner and owners[j] and owner != owners[j]:
+                continue
+            same = owner is not None and owner == owners[j]
             a, b, c, d = g[-1][0]
             vertical = h > w and d > c
             if vertical:
-                near = abs(y-b) < min(h,d)*.4 and abs(x-a) < max(w,c)*1.6
+                near = abs(y-b) < max(h,d)*(.7 if same else .4) and abs(x-a) < max(w,c)*1.6
             else:
-                near = abs(x+w/2-a-c/2) < max(w,c)*.36 and -.3*d < y-b-d < .65*d
+                # Recognition boxes are padded, so consecutive lines often overlap.
+                step = (y+h/2-b-d/2) / max(1, (h+d)/2)
+                near = (.32 < step < (1.85 if same else 1.28)
+                        and abs(x+w/2-a-c/2) < max(w,c)*(.64 if same else .36))
             if near:
                 g.append(line)
+                owners[j] = owners[j] or owner
                 break
         else:
             groups.append([line])
-    return sorted(groups, key=lambda g: (g[0][0][1] // 50, g[0][0][0] * (-1 if rtl else 1)))
+            owners.append(owner)
+    # Anchor rows to the first region, not arbitrary 50px boundaries.
+    # Connected lobes keep separate overlays but share a turn in the conversation.
+    turns = {}
+    for i, (g, owner) in enumerate(zip(groups, owners)):
+        turns.setdefault(owner if owner else i, []).append(g)
+    groups = list(turns.values())
+    ordered = []
+    while groups:
+        first = groups[0][0][0][0]
+        tolerance = min(first[2], first[3]) * 2
+        end = next((i for i,g in enumerate(groups) if g[0][0][0][1] > first[1]+tolerance), len(groups))
+        for turn in sorted(groups[:end], key=lambda g:g[0][0][0][0], reverse=rtl):
+            ordered.extend(turn)
+        groups = groups[end:]
+    return ordered
 
 
 def classify(text, confidence, count):
@@ -111,7 +192,7 @@ class Engine:
     def __init__(self, name):
         manga = name == 'manga'
         rec = 'ko' if name == 'korean' else 'rec'
-        self.det = session('manga_det' if manga else 'det')
+        self.det = session('manga_det' if name in ('manga','hybrid') else 'det')
         self.rec = session('manga_rec' if manga else rec)
         if manga:
             chars = (ROOT / 'manga.txt').read_text(encoding='utf8').splitlines()
@@ -119,13 +200,13 @@ class Engine:
             chars = yaml.safe_load((ROOT / (rec + '.yml')).read_bytes())['PostProcess']['character_dict']
         self.alphabet = [""] + chars + [" "]
 
-    def extract(self, data, language):
+    def extract(self, data, direction='auto'):
         with Image.open(io.BytesIO(data)) as page:
             if page.width * page.height > 24000000:
                 raise ValueError("Page exceeds 24 megapixels")
             image = cv2.cvtColor(np.asarray(ImageOps.exif_transpose(page).convert('RGB')), cv2.COLOR_RGB2BGR)
         h, w = image.shape[:2]
-        rtl = language == 'ja' or language.startswith('zh')
+        rtl = direction == 'rtl' or (direction == 'auto' and h < w*2.5)
         lines = []
         # Overlap tall strip tiles; only accept centres in each tile's own band.
         for start in range(0, h, 1400):
@@ -137,8 +218,12 @@ class Engine:
                 x, y, a, b = cv2.boundingRect(poly.astype(np.float32))
                 if x >= w or y >= h:
                     continue
-                text, score = recognize(self.rec, self.alphabet, image[y:y+b, x:x+a])
-                lines.append(((x,y,a,b), text, score, poly))
+                lines.append(((x,y,a,b), "", 0., poly))
                 if len(lines) > 500:
                     raise ValueError("Too many regions")
-        return dict(width=w, height=h, regions=[region(i,g,w,h,rtl) for i,g in enumerate(group(lines,rtl),1)])
+        lines, owners = join_words(lines, bubble_ids(image,lines))
+        for j, (bounds, _, _, poly) in enumerate(lines):
+            x,y,a,b = bounds
+            text, score = recognize(self.rec, self.alphabet, image[y:y+b, x:x+a])
+            lines[j] = (bounds, text, score, poly)
+        return dict(width=w, height=h, regions=[region(i,g,w,h,rtl) for i,g in enumerate(group(lines,rtl,owners),1)])

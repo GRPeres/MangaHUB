@@ -1,10 +1,39 @@
 import unittest
 import numpy as np
-from engine import group, region, classify
+from engine import group, region, classify, bubble_ids, join_words
 from server import Worker
 
 
 class LabTests(unittest.TestCase):
+    def test_adjacent_bubbles_keep_separate_lines(self):
+        for background in (0,255):
+            image = np.full((400,400,3),background,np.uint8)
+            image[20:65,30:130] = 255-background
+            image[67:112,30:130] = 255-background
+            lines = [((40,34,80,30),), ((40,68,80,30),)]
+            owners = bubble_ids(image,lines)
+            self.assertNotIn(None,owners)
+            self.assertNotEqual(*owners)
+            self.assertEqual(len(group(lines,True,owners)),2)
+
+    def test_overlapping_line_padding_and_connected_lobes(self):
+        lines = [((200,10,120,30),), ((210,27,95,30),), ((20,90,100,20),), ((180,124,100,24),)]
+        groups = group(lines,True,[1,1,2,1])
+        self.assertEqual(groups,[lines[:2],[lines[3]],[lines[2]]])
+
+    def test_same_row_across_old_grid_boundary(self):
+        lines = [((10,49,80,18),), ((150,53,80,18),)]
+        self.assertEqual(group(lines,True),[[lines[1]],[lines[0]]])
+        self.assertEqual(group(lines,False),[[lines[0]],[lines[1]]])
+
+    def test_join_only_with_shared_enclosure(self):
+        def word(x):
+            return ((x,10,30,15),'',0,np.array([[x,10],[x+30,10],[x+30,25],[x,25]]))
+        lines = [word(42),word(10)]
+        self.assertEqual(join_words(lines,[1,1])[0][0][0],(10,10,62,15))
+        for ids in ([1,2],[None,None]):
+            self.assertEqual(len(join_words(lines,ids)[0]),2)
+
     def test_lines_and_order(self):
         lines = [((20,10,50,12),), ((20,24,50,12),), ((180,10,50,12),)]
         self.assertEqual([len(g) for g in group(lines,False)], [2,1])

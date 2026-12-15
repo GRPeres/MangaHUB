@@ -41,7 +41,14 @@ preserve reviewed references.
 
 1. Expand the chapter selector. Inspect detected languages and variants. Only
    languages explicitly mapped in ExtractionRepository are offered. Use Compare
-   engines for Chinese or Japanese. Other supported languages use one model.
+   engines for the Small baseline and Manga + multilingual hybrid. Chinese and
+   Japanese also offer the dedicated manga recognizer. Korean uses v5 alone.
+   Auto orders pages right to left, switching to left to right for strips at
+   least 2.5 times as tall as wide. Override Reading order for other layouts.
+   Reviewed pages remember this choice. Updating the lab requires rebuilding
+   the API, web and OCR images together; old references default to Auto.
+   Interior detection uses enclosed light and dark areas, with spacing as a
+   fallback for open balloons. Outlines still show text bounds, not artwork.
 2. Extract a page or chapter. Closing the page doesn't stop the server job.
    Cancellation stops further pages; a running inference can finish inside
    the sidecar. API restarts interrupt a run. Retry to reuse successful pages.
