@@ -31,6 +31,78 @@ MangaHub separates shared catalog data from user shelf data.
 
 Normal users should manage only their own shelf. Admins can manage catalog metadata, imports, users, and admin roles.
 
+## Planned: On-demand manga translation
+
+This is a phased feature on dev, not current production behavior. Extend
+chapter resolution without replacing the reader, download queue, CBZ cache
+or archive. Keep original images intact. Translation is an account opt-in.
+
+### Phase 1: Admin extraction test
+
+Start with an admin-only diagnostic in Operations. Enforce admin access
+on the API too. Select a cached chapter and page, run extraction explicitly,
+and compare detected regions against the original at reader scale.
+
+- Toggle outlines, reading order, recognized source text and confidence
+  (when available). Distinguish dialogue, narration, effects and credits.
+- Record page identity, source dimensions, stable region IDs within an
+  extraction, normalized bounds, reading order, text and region type.
+  Flag uncertain results; distinguish an empty page from extraction failure.
+- Test vertical Japanese, Korean webtoons, Chinese, Latin lettering,
+  overlapping bubbles and text over artwork. Compare against manually
+  annotated examples, including blank pages. Check alignment on mobile
+  and desktop at both reader qualities.
+- Measure missed and false detections, placement, ordering, character
+  errors, latency and peak memory on the 8 GB NAS. Initial targets:
+  95% dialogue recall, placement and character accuracy, 90% correct
+  ordering and under 5% false detections. Review results per language
+  before choosing an engine or enabling translation.
+- No translation requests, automatic jobs, progress changes, notifications,
+  modified CBZs or public reader changes in this phase.
+
+### Phase 2: Shared translation and reader overlay
+
+Use detected regions and page context for multimodal translation. Return
+translated text keyed by region ID. Validate missing or duplicate IDs
+before publishing. Render responsive HTML bubbles over the original,
+label AI translations and allow revealing the original text. Do not
+redraw pages or create translated CBZs.
+
+Share extraction across accounts and target languages. Bind it to the
+actual source release and page layout, not just chapter number. Reuse
+normalized coordinates across resolutions only for identical layouts.
+Version extraction and translations independently. Retain metadata through
+archive and restore; never apply stale coordinates to a different scan.
+
+### Phase 3: Reader integration and reuse
+
+For the requested chapter, keep existing chapter ordering, gap checks,
+source selection and cache/archive behavior. For opted-in readers:
+
+1. Prefer a readable human release in any preferred language, in account
+   order, checking local and remote availability before considering AI.
+2. Otherwise reuse a complete, compatible translation in any preferred
+   language, in account order, with its source pages available.
+3. Only on a read request with neither match, translate into the first
+   preferred language. Prefer an existing usable source CBZ. Reuse its
+   extraction and coalesce concurrent work for the same source and target.
+4. If no source is usable or translation fails, retain the existing
+   language picker and external reader fallback. A transient lookup
+   failure is not proof that a preferred release is missing.
+
+Example: A reads Spanish. B prefers English then Brazilian Portuguese
+and triggers English overlays on A's Spanish release. C prefers German
+then English and reuses English without generating German. D only reads
+Brazilian Portuguese and reuses extraction for a new translation. A later
+human English release takes precedence for B and C.
+
+### Phase 4: Release discovery
+
+For opted-in accounts, include translatable chapters in Updates without
+generating translations during scans or preloads. Count a chapter once
+across languages and sources. Verify eligibility and notification behavior
+against the reader resolver before rollout. Preserve opt-out behavior.
+
 ## Architecture
 
 See [docs/architecture.md](docs/architecture.md).
