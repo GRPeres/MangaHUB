@@ -16,7 +16,10 @@ public sealed class CbzArchiveReader : IArchiveReader
         return archive.Entries.Count(IsImage);
     }
 
-    public async Task<ArchivePage?> ReadPageAsync(string archivePath, int pageIndex, CancellationToken cancellationToken)
+    public Task<ArchivePage?> ReadPageAsync(string archivePath, int pageIndex, CancellationToken cancellationToken)
+        => ReadPageAsync(archivePath, pageIndex, long.MaxValue, cancellationToken);
+
+    public static async Task<ArchivePage?> ReadPageAsync(string archivePath, int pageIndex, long maxBytes, CancellationToken cancellationToken)
     {
         using var archive = ZipFile.OpenRead(archivePath);
         var entry = archive.Entries.Where(IsImage).OrderBy(x => x.FullName, StringComparer.OrdinalIgnoreCase).Skip(pageIndex).FirstOrDefault();
@@ -25,6 +28,7 @@ public sealed class CbzArchiveReader : IArchiveReader
             return null;
         }
 
+        if (entry.Length > maxBytes) throw new InvalidDataException("Page exceeds diagnostic size limit.");
         await using var stream = entry.Open();
         using var buffer = new MemoryStream();
         await stream.CopyToAsync(buffer, cancellationToken);

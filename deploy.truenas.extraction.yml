@@ -1,0 +1,65 @@
+# Standalone staging stack. Never use the production Compose project or database.
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: mangahub
+      POSTGRES_PASSWORD: ${LAB_DB_PASSWORD:?set a staging password}
+      POSTGRES_DB: mangahub
+    volumes:
+      - lab-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL","pg_isready -U mangahub"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+  mangahub-api:
+    build:
+      context: ${LAB_CONTEXT:-https://github.com/GRPeres/MangaHUB.git#dev}
+      dockerfile: src/MangaHub.Api/Dockerfile
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      ASPNETCORE_URLS: http://+:8080
+      ConnectionStrings__MangaHub: Host=postgres;Database=mangahub;Username=mangahub;Password=${LAB_DB_PASSWORD}
+      MangaHub__JwtSecret: ${LAB_JWT:?set a staging signing key}
+      MangaHub__MangaDexCachePath: /tmp/staging-cache
+      MangaHub__Extraction__Enabled: 'true'
+      MangaHub__Extraction__Token: ${LAB_OCR_TOKEN:?set a dedicated random token}
+      MangaHub__Extraction__CachePath: /lab
+      FrontendOrigin: ${LAB_ORIGIN:-http://localhost:15089}
+    volumes:
+      - type: bind
+        source: ${LAB_ACTIVE:?absolute path to active mangadex directory}
+        target: /lab/mangadex
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${LAB_ARCHIVE:?absolute path to archive mangadex directory}
+        target: /lab/archive/mangadex
+        read_only: true
+        bind: {create_host_path: false}
+  mangahub-web:
+    build:
+      context: ${LAB_CONTEXT:-https://github.com/GRPeres/MangaHUB.git#dev}
+      dockerfile: src/MangaHub.Web/Dockerfile
+    depends_on: [mangahub-api]
+    ports: ["${LAB_BIND:-127.0.0.1}:15089:80"]
+  mangahub-ocr:
+    build:
+      context: ${LAB_CONTEXT:-https://github.com/GRPeres/MangaHUB.git#dev}
+      dockerfile: scripts/ocr/Dockerfile
+    environment:
+      OCR_TOKEN: ${LAB_OCR_TOKEN}
+    cpus: 1.0
+    mem_limit: 768m
+    memswap_limit: 768m
+    init: true
+    read_only: true
+    tmpfs: ["/tmp:size=16m,mode=1777"]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+volumes:
+  lab-db:

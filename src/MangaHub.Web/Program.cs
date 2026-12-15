@@ -26,6 +26,7 @@ builder.Services.AddScoped<ApiHttpClient>();
 builder.Services.AddScoped<AuthApiService>();
 builder.Services.AddScoped<AuthSessionService>();
 builder.Services.AddScoped<AdminApiService>();
+builder.Services.AddScoped<ExtractionApiService>();
 builder.Services.AddScoped<CatalogApiService>();
 builder.Services.AddScoped<DashboardApiService>();
 builder.Services.AddScoped<OpenLibraryApiService>();

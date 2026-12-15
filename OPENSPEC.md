@@ -39,6 +39,8 @@ or archive. Keep original images intact. Translation is an account opt-in.
 
 ### Phase 1: Admin extraction test
 
+See [Text extraction lab](docs/extraction-lab.md) for staging, benchmarks and limitations.
+
 Start with an admin-only diagnostic in Operations. Enforce admin access
 on the API too. Select a cached chapter and page, run extraction explicitly,
 and compare detected regions against the original at reader scale.

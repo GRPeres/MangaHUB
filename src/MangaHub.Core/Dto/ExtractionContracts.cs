@@ -1,0 +1,16 @@
+namespace MangaHub.Core.Dto;
+
+public record LabChapter(Guid Id, string Series, string Title, string Number, string Language,
+    string Quality, int Pages, bool Archived, string[] Engines);
+public record LabRequest(Guid ChapterId, int PageIndex, string Mode, string Engine);
+public record LabPage(Guid ChapterId, int PageIndex, string Hash);
+public record LabRegion(int Id, double[] Bounds, string Text, int ReadingOrder, string Type,
+    double? Confidence = null, double[][][]? Polygons = null);
+public record LabReference(LabPage Page, LabRegion[] Regions);
+public record LabOutput(int Width, int Height, LabRegion[] Regions, int ElapsedMs, int? PeakMiB, bool Cold);
+public record LabResult(LabPage Page, string Language, string Quality, string Engine, string EngineVersion, LabOutput Output);
+public record LabPreview(LabPage Page, string Image, LabResult[] Results, LabReference? Reference);
+public record LabScore(string Language, string Quality, string Engine, int Pages, double? Recall,
+    double? Precision, double? Placement, double? Accuracy, double? Order, double? WarmMs, int? PeakMiB);
+public record LabRun(Guid Id, LabRequest Request, string State, int Done, int Total, string? Error = null, LabScore[]? Scores = null);
+public record LabState(bool Enabled, LabChapter[] Chapters, LabPage[] References, LabRun? Run);

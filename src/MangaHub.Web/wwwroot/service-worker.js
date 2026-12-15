@@ -1,4 +1,4 @@
-const CACHE_NAME = "mangahub-app-v366";
+const CACHE_NAME = "mangahub-app-v367";
 const APP_SHELL = [
   "/",
   "/index.html",
@@ -10,7 +10,7 @@ const APP_SHELL = [
   "/icon-512.png",
   "/icon-maskable-512.png",
   "/css/app.css?v=310",
-  "/MangaHub.Web.styles.css?v=313"
+  "/MangaHub.Web.styles.css?v=314"
 ];
 
 self.addEventListener("install", event => {

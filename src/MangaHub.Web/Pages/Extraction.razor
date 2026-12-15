@@ -1,0 +1,169 @@
+@page "/admin/text-extraction"
+@using MangaHub.Core.Dto
+@using MangaHub.Web.API.Services
+@implements IDisposable
+@inject AuthSessionService Auth
+@inject ExtractionApiService Api
+
+<PageTitle>Text extraction lab</PageTitle>
+<div class="lab">
+    <header><h1>Text extraction lab</h1>
+        <MudIconButton Icon="@Icons.Material.Filled.Close" Href="/admin/operations" aria-label="Close" />
+    </header>
+    @if (error != null) { <MudAlert Severity="Severity.Error">@error</MudAlert> }
+    @if (state is { Enabled:false })
+    {
+        <MudAlert Severity="Severity.Info">Extraction is disabled. Configure the staging OCR service to run tests.</MudAlert>
+    }
+    else if (state is not null)
+    {
+        <details class="options">
+        <summary>@(chapter?.Title ?? "Cache inventory") · Ch. @chapter?.Number · @chapter?.Language · @chapter?.Quality</summary>
+        <div class="toolbar">
+            <span>@state.Chapters.Length cached variants</span>
+            @foreach (var lang in state.Chapters.GroupBy(c=>c.Language))
+            {
+                <span class="tag">@lang.Key · @lang.Count() @(lang.First().Engines.Length==0 ? "unsupported" : "")</span>
+            }
+            <MudIconButton Icon="@Icons.Material.Filled.Refresh" OnClick="Refresh" Disabled="@dirty" aria-label="Refresh inventory"/>
+        </div>
+        @if (chapter is not null)
+        {
+            <fieldset disabled="@(dirty || loading)">
+                <label>Manga<select value="@chapter.Series" @onchange="SeriesChanged">
+                    @foreach (var c in state.Chapters.DistinctBy(c=>c.Series)) { <option value="@c.Series">@c.Title</option> }
+                </select></label>
+                <label>Chapter · language · quality<select value="@chapter.Id" @onchange="ChapterChanged">
+                    @foreach (var c in state.Chapters.Where(c=>c.Series==chapter.Series))
+                    { <option value="@c.Id">@c.Number · @c.Language · @c.Quality @(c.Archived?"(archive)":"")</option> }
+                </select></label>
+                <label>Engine<select @bind="engine" @bind:after="Reset">
+                    @foreach (var name in chapter.Engines) { <option value="@name">@Label(name)</option> }
+                </select></label>
+            </fieldset>
+            @if (chapter.Engines.Length==0) { <MudAlert Severity="Severity.Warning">Unsupported language: @chapter.Language</MudAlert> }
+        }
+        </details>
+        @if (chapter is not null)
+        {
+            <div class="toolbar">
+                <select aria-label="Page" disabled="@(dirty || loading)" @bind="index" @bind:after="LoadPage">
+                    @for (int n=0;n<chapter.Pages;n++) { <option value="@n">Page @(n+1) / @chapter.Pages</option> }
+                </select>
+                <MudButton Color="Color.Primary" Variant="Variant.Filled" Disabled="@Locked" OnClick='()=>Start("page")'>Extract page</MudButton>
+                <MudButton Variant="Variant.Outlined" Disabled="@Locked" OnClick='()=>Start("chapter")'>Extract chapter</MudButton>
+                @if (chapter.Engines.Length>1)
+                { <MudButton Disabled="@Locked" OnClick='()=>Start("compare")'>Compare engines</MudButton> }
+                <MudButton Disabled="@(Busy || dirty || state.References.Length==0)" OnClick='()=>Start("benchmark")'>Benchmark (@state.References.Length)</MudButton>
+            </div>
+        }
+        else { <p>No indexed CBZ files found. Check staging metadata and read-only mounts.</p> }
+        @if (run != null)
+        {
+            <div class="toolbar" role="status">
+                <strong>@run.Request.Mode · @run.State</strong> @run.Done / @run.Total
+                @if (Busy) { <MudButton Color="Color.Error" OnClick="Cancel">Cancel</MudButton> }
+                @if (run.Error != null) { <span>@run.Error</span> }
+            </div>
+            @if (run.Scores is {Length:>0})
+            {
+                <div class="scroll"><table>
+                    <thead><tr>@foreach(var heading in new[]{"Language","Quality","Engine","Pages","Recall","Precision","Placement","Characters","Order","Warm avg","Peak"}) { <th>@heading</th> }</tr></thead>
+                    <tbody>@foreach(var s in run.Scores)
+                    {
+                        <tr><td>@s.Language</td><td>@s.Quality</td><td>@Label(s.Engine)</td><td>@s.Pages</td>
+                            @foreach(var value in new[]{s.Recall,s.Precision,s.Placement,s.Accuracy,s.Order}) { <td>@(value?.ToString("P1")??"N/A")</td> }
+                            <td>@(s.WarmMs?.ToString("0")??"N/A") ms</td><td>@s.PeakMiB MiB</td></tr>
+                    }</tbody>
+                </table></div>
+            }
+        }
+        @if (state.References.Length>0 && !dirty)
+        {
+            <details><summary>Reviewed pages (@state.References.Length)</summary>
+                @foreach(var p in state.References)
+                {
+                    var c=state.Chapters.FirstOrDefault(x=>x.Id==p.ChapterId);
+                    <div class="toolbar">
+                        <MudButton Disabled="@(dirty || loading || c==null)" OnClick="()=>Select(c!,p.PageIndex)">@(c==null?"Unavailable":$"{c.Title} · {c.Number} · {c.Language} · {c.Quality}") · p. @(p.PageIndex+1)</MudButton>
+                        @if (delete==p) { <MudButton Color="Color.Error" OnClick="()=>Remove(p)">Confirm deletion</MudButton> }
+                        else { <MudIconButton Icon="@Icons.Material.Filled.DeleteOutline" OnClick="()=>delete=p" aria-label="Delete reference"/> }
+                    </div>
+                }
+            </details>
+        }
+        @if (preview != null)
+        {
+            <div class="toolbar">
+                @foreach (var r in preview.Results)
+                {
+                    <MudButton Disabled="@dirty" Variant="@(engine==r.Engine?Variant.Filled:Variant.Outlined)" OnClick="()=>Show(r.Engine)">
+                        @Label(r.Engine) · @r.Output.Regions.Length regions · @r.Output.ElapsedMs ms @(r.Output.Cold?"cold":"warm") · @r.Output.PeakMiB MiB
+                    </MudButton>
+                }
+                @if (preview.Reference != null) { <MudButton Disabled="@dirty" OnClick="ReadReference">Reviewed reference</MudButton> }
+            </div>
+            <div class="toolbar">
+                <label><input type="checkbox" @bind="boxes"/> Outlines</label>
+                <label><input type="checkbox" @bind="numbers"/> Order</label>
+                <label><input type="checkbox" @bind="confidence"/> Confidence</label>
+                <label><input type="checkbox" @bind="bubbles"/> Bubble text</label>
+                <label>Zoom <input type="range" min="100" max="300" step="25" @bind="zoom"/></label>
+            </div>
+            <div class="workspace">
+                <div class="scroll canvas">
+                    <div class="page" style="@($"width:{zoom}%")">
+                        <img src="@preview.Image" alt="Cached chapter page"/>
+                        @foreach (var r in regions)
+                        {
+                            <button class="box @(boxes?"outlined":"") @(marked.Contains(r.Id)?"wrong":r.Confidence is null or <.75?"unsure":"") @(selected==r.Id?"selected":"")"
+                                style="@Position(r)" @onclick="()=>selected=r.Id" aria-label="@($"Region {r.ReadingOrder}")">
+                                @if (numbers) { <b>@r.ReadingOrder</b> }
+                                @if (bubbles) { <span>@r.Text</span> }
+                                @if (confidence) { <small>@r.Confidence?.ToString("P0")</small> }
+                            </button>
+                        }
+                    </div>
+                </div>
+                <aside>
+                    <header><h2>@(referenceView?"Reference":"Regions") (@regions.Count)</h2>
+                        <MudIconButton Icon="@Icons.Material.Filled.Add" OnClick="Add" aria-label="Add region"/>
+                    </header>
+                    @if (regions.Count==0) { <p>@(referenceView || preview.Results.Any(x=>x.Engine==engine)?"No text detected.":"Not extracted yet.")</p> }
+                    <div class="regions">
+                        @foreach (var r in regions.OrderBy(r=>r.ReadingOrder))
+                        {
+                            <button class="line @(selected==r.Id?"selected":"")" @onclick="()=>selected=r.Id">
+                                <strong>@r.ReadingOrder · @r.Type</strong> @r.Confidence?.ToString("P0")<br/>@r.Text
+                            </button>
+                        }
+                    </div>
+                    @if (regions.FirstOrDefault(r=>r.Id==selected) is {} edit)
+                    {
+                        <details open @key="edit.Id">
+                            <summary>Edit region @edit.ReadingOrder</summary>
+                            <textarea aria-label="Original text" value="@edit.Text" @onchange="e=>Change(edit with {Text=e.Value?.ToString()??string.Empty})"></textarea>
+                            <div class="toolbar">
+                                <select aria-label="Region type" value="@edit.Type" @onchange="e=>Change(edit with {Type=e.Value!.ToString()!})">
+                                    @foreach (var t in new[]{"dialogue","narration","credits","effect","uncertain"}) { <option value="@t">@t</option> }
+                                </select>
+                                <MudIconButton Icon="@Icons.Material.Filled.ArrowUpward" OnClick="()=>Move(edit,-1)" aria-label="Earlier"/>
+                                <MudIconButton Icon="@Icons.Material.Filled.ArrowDownward" OnClick="()=>Move(edit,1)" aria-label="Later"/>
+                                <MudIconButton Icon="@Icons.Material.Filled.DeleteOutline" OnClick="()=>Drop(edit)" aria-label="Remove region"/>
+                            </div>
+                            @for(int i=0;i<4;i++)
+                            {
+                                var k=i;
+                                <label class="slider">@Axes[k]<input type="range" min="0" max="1000" value="@Math.Round(edit.Bounds[k]*1000)" @oninput="e=>Resize(edit,k,e)"/></label>
+                            }
+                        </details>
+                    }
+                    <div class="toolbar">
+                        <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(Busy || loading || (!dirty && !preview.Results.Any(x=>x.Engine==engine)))" OnClick="Save">Save reviewed page</MudButton>
+                        @if(dirty) { <MudButton OnClick="Reset">Discard edits</MudButton> }
+                    </div>
+                </aside>
+            </div>
+        }
+    }
+</div>
