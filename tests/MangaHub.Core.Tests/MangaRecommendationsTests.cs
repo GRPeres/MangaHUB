@@ -8,6 +8,31 @@ public sealed class MangaRecommendationsTests
     private static readonly RecommendationFeatures Favorite = new(["Creator"], ["Fantasy"], ["Adventure"], CatalogMediaFormat.Manga);
 
     [Fact]
+    public async Task MatchupsUseFinishedTitlesAndFitTheSameOrderingAsShelf()
+    {
+        var seed = new RecommendationCandidate("seed", "Seed", Favorite, true, OnShelf: true);
+        RecommendationCandidate[] pool = [
+            seed,
+            new("a", "Popular", Favorite, true, OnShelf: true, Popularity: 8),
+            new("b", "Readable", Favorite, true, OnShelf: true, Popularity: 1, Availability: RecommendationAvailability.PreferredLanguage),
+            new("c", "Unfinished", Favorite, true)
+        ];
+        var game = new RankingGame(pool);
+        Assert.Null(game.Next(["a", "b"], [], new()));
+        var round = Assert.IsType<RankingRound>(game.Next(["a", "b", "seed"], [], new()));
+        Assert.DoesNotContain("c", new[] { round.Reference.Key, round.Left.Key, round.Right.Key });
+        RankingVote[] votes = [new("seed", "b", "a")];
+        var fit = await game.FitAsync(votes, new());
+        Assert.Equal(0, fit.LiveMatches);
+        Assert.Equal(1, fit.TrialMatches);
+        var shelf = MangaRecommendations.Rank(RecommendationScope.Shelf,
+            pool.Select(c => c with { OnShelf = false }), [], 6,
+            filters: new(new(seed.Key, seed.Title, Favorite)), weights: fit.Mix);
+        Assert.Equal("b", shelf.First().Candidate.Key);
+        Assert.Equal(fit.Mix, (await game.FitAsync(votes, fit.Mix)).Mix);
+    }
+
+    [Fact]
     public void RankingTrialStartsAtLiveAndCanFitAnOrderedReferenceWithoutChangingIt()
     {
         var seed = new RecommendationCandidate("seed", "Seed", Favorite, true);

@@ -14,6 +14,15 @@ public sealed class DatabaseInitializer(MangaHubDbContext db)
     private async Task EnsureMangaEntryTableAsync()
     {
         await db.Database.ExecuteSqlRawAsync("""
+            CREATE TABLE IF NOT EXISTS shelf_ranking_policy (
+                id integer PRIMARY KEY CHECK (id = 1),
+                revision integer NOT NULL,
+                mix text NOT NULL,
+                previous text
+            );
+            INSERT INTO shelf_ranking_policy (id, revision, mix)
+                VALUES (1, 0, json_build_object('Taste',55,'Popularity',25,'Vector',30)::text) ON CONFLICT DO NOTHING;
+
             ALTER TABLE users ADD COLUMN IF NOT EXISTS "Role" character varying(40) NOT NULL DEFAULT 'user';
             ALTER TABLE users ADD COLUMN IF NOT EXISTS "PreferredLanguage" character varying(128) NOT NULL DEFAULT 'en';
             ALTER TABLE users ADD COLUMN IF NOT EXISTS "ShareCatalogRecommendationTaste" boolean NOT NULL DEFAULT false;

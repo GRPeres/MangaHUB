@@ -7,6 +7,15 @@ namespace MangaHub.Web.Pages;
 public partial class Rankings
 {
     private bool admin, fitting, includeOwned, loading = true, readable = true;
+    private bool playing, completedOnly, publishing, confirming;
+    private RankingGame? game;
+    private RankingRound? round;
+    private RankingFit? fit;
+    private readonly List<RankingVote> skipped = [];
+    private List<RankingVote> votes = [];
+    private HashSet<string> completed = [];
+    private string? notice;
+    private RankingMix Live => snapshot!.Policy.Mix;
     private int pickerVersion;
     private string? error, fitMessage;
     private RankingSnapshot? snapshot;
@@ -27,6 +36,11 @@ public partial class Rankings
     {
         loading = true;
         error = null;
+        notice = null;
+        confirming = playing = false;
+        fit = null;
+        votes = [];
+        skipped.Clear();
         var previous = seed?.Key;
         snapshot = null;
         saved = [];
@@ -38,10 +52,18 @@ public partial class Rankings
             if (snapshot == null) { error = "Could not load the catalog."; return; }
             titles = snapshot.Titles.OrderBy(t => t.Title, StringComparer.OrdinalIgnoreCase).ToArray();
             lookup = titles.ToDictionary(t => t.Key);
+            mix = Live;
+            completed = snapshot.Completed.ToHashSet();
+            completedOnly = completed.Count >= 3;
+            game = new(titles);
             try
             {
                 var json = await JS.InvokeAsync<string?>("localStorage.getItem", StorageKey);
                 if (json != null) saved = JsonSerializer.Deserialize<Dictionary<string,List<string>>>(json) ?? [];
+                var history = await JS.InvokeAsync<string?>("localStorage.getItem", StorageKey + ".votes");
+                if (history != null)
+                    votes = (JsonSerializer.Deserialize<List<RankingVote>>(history) ?? []).Where(v => v != null
+                        && lookup.ContainsKey(v.Reference) && lookup.ContainsKey(v.Winner) && lookup.ContainsKey(v.Other)).ToList();
             }
             catch (Exception ex) when (ex is JSException or JsonException)
             {
@@ -79,14 +101,17 @@ public partial class Rankings
         if (seed == null) return;
         var pool = includeOwned ? titles.Select(t => t with { OnShelf = false }).ToArray() : titles;
         experiment = new(seed, pool, readable);
-        live = experiment.Rank(new());
+        live = experiment.Rank(Live);
         SetMix(mix);
     }
 
     private void SetMix(RankingMix value)
     {
+        confirming = false;
+        notice = null;
         fitMessage = null;
         mix = value;
+        if (seed == null) return;
         trial = experiment!.Rank(mix);
         eligible = experiment.Eligible(mix.Vector);
     }
@@ -134,5 +159,76 @@ public partial class Rankings
         else saved[seed!.Key] = picks;
         try { await JS.InvokeVoidAsync("localStorage.setItem", StorageKey, JsonSerializer.Serialize(saved)); }
         catch (JSException) { error = "Could not save picks on this device."; }
+    }
+
+    private void StartGame()
+    {
+        playing = true;
+        confirming = false;
+        Next();
+    }
+
+    private void Next() => round = game!.Next(completedOnly ? completed : null, [..votes, ..skipped], Live);
+
+    private async Task Vote(string? winner)
+    {
+        if (round == null || fitting) return;
+        var (reference, left, right) = round;
+        if (winner == null) skipped.Add(new(reference.Key, left.Key, right.Key));
+        else votes.Add(new(reference.Key, winner, left.Key == winner ? right.Key : left.Key));
+        Next();
+        if (winner != null) await StoreVotes();
+    }
+
+    private async Task Undo()
+    {
+        var last = votes[^1];
+        votes.RemoveAt(votes.Count - 1);
+        round = new(lookup[last.Reference], lookup[last.Winner], lookup[last.Other]);
+        await StoreVotes();
+    }
+
+    private async Task StoreVotes()
+    {
+        fit = null;
+        try { await JS.InvokeVoidAsync("localStorage.setItem", StorageKey + ".votes", JsonSerializer.Serialize(votes)); }
+        catch (JSException) { error = "Votes are only available until you reload this page."; }
+    }
+
+    private async Task Preview()
+    {
+        fitting = true;
+        try
+        {
+            fit = await game!.FitAsync(votes, Live);
+            playing = false;
+            includeOwned = true;
+            readable = false;
+            mix = fit.Mix;
+            Choose(lookup[votes[^1].Reference]);
+        }
+        finally { fitting = false; }
+    }
+
+    private async Task Publish()
+    {
+        if (!confirming || publishing || snapshot == null) return;
+        publishing = true;
+        error = null;
+        try
+        {
+            var policy = await Catalog.PublishRankingAsync(new(snapshot.Policy.Revision, mix));
+            if (policy == null) { error = "Rule not saved. Refresh to check for a newer live rule."; return; }
+            snapshot = snapshot with { Policy = policy };
+            mix = policy.Mix;
+            fit = null;
+            Rebuild();
+            notice = "Shelf rule published. New recommendations will use these weights.";
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or JsonException)
+        {
+            error = "Publication could not be confirmed. Refresh to check the live rule.";
+        }
+        finally { publishing = confirming = false; }
     }
 }

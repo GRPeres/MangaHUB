@@ -1,10 +1,27 @@
 namespace MangaHub.Core.Services;
 
-public sealed record RankingSnapshot(Guid Account, RecommendationCandidate[] Titles, Dictionary<string, string> Covers);
+public sealed record RankingSnapshot(Guid Account, RecommendationCandidate[] Titles, Dictionary<string, string> Covers,
+    string[] Completed, ShelfPolicy Policy);
+
+public sealed record ShelfPolicy(int Revision, RankingMix Mix, RankingMix? Previous = null);
+public sealed record PublishShelfRule(int Revision, RankingMix Mix);
 
 public sealed record RankingMix(int Taste = 55, int Popularity = 25, int Vector = 30)
 {
     public int Readability => 100 - Taste - Popularity;
+    public bool Valid => Taste is >= 0 and <= 100 && Popularity is >= 0 and <= 100
+        && Readability >= 0 && Vector is >= 0 and <= 100;
+
+    internal double Score(double taste, double popularity, double readability) =>
+        Taste / 100d * taste + Popularity / 100d * popularity + Readability / 100d * readability;
+
+    internal static IEnumerable<RankingMix> Grid()
+    {
+        for (int v = 0; v <= 100; v += 10)
+        for (int t = 0; t <= 100; t += 10)
+        for (int p = 0; p <= 100 - t; p += 10)
+            yield return new(t, p, v);
+    }
 }
 
 public sealed class RankingExperiment(RecommendationCandidate seed, RecommendationCandidate[] titles, bool readableOnly)
@@ -19,18 +36,17 @@ public sealed class RankingExperiment(RecommendationCandidate seed, Recommendati
 
     public MangaRecommendation[] Rank(RankingMix mix)
     {
-        if (mix.Taste < 0 || mix.Popularity < 0 || mix.Readability < 0 || mix.Vector is < 0 or > 100)
+        if (!mix.Valid)
             throw new ArgumentOutOfRangeException(nameof(mix));
         if (!cache.TryGetValue(mix.Vector, out var rows))
         {
             rows = MangaRecommendations.Rank(RecommendationScope.Shelf, titles, [], titles.Length, readableOnly,
-                new(new(seed.Key, seed.Title, seed.Features)), mix.Vector / 100d);
+                new(new(seed.Key, seed.Title, seed.Features)), new(Vector: mix.Vector));
             cache.Add(mix.Vector, rows);
         }
         if (mix is { Taste: 55, Popularity: 25 }) return rows.Take(6).ToArray();
         return MangaRecommendations.Order(rows.Select(row => row with {
-            Score = mix.Taste / 100d * row.Taste + mix.Popularity / 100d * row.Popularity
-                + mix.Readability / 100d * row.Readability
+            Score = mix.Score(row.Taste, row.Popularity, row.Readability)
         })).Take(6).ToArray();
     }
 
@@ -49,11 +65,8 @@ public sealed class RankingExperiment(RecommendationCandidate seed, Recommendati
         double Quality(RankingMix mix) => Agreement(Rank(mix).Select(x => x.Candidate.Key), expected);
         var best = current;
         var score = Quality(best);
-        foreach (var v in Enumerable.Range(0, 11).Select(i => i * 10))
-        for (int t = 0; t <= 100; t += 10)
-        for (int p = 0; p <= 100 - t; p += 10)
+        foreach (var mix in RankingMix.Grid())
         {
-            var mix = new RankingMix(t, p, v);
             var next = Quality(mix);
             if (next <= score) continue;
             best = mix;

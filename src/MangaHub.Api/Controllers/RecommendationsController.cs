@@ -1,3 +1,4 @@
+using System.Text.Json;
 using MangaHub.Api.Services;
 using MangaHub.Api.Repositories;
 using MangaHub.Core.Dto;
@@ -14,6 +15,32 @@ namespace MangaHub.Api.Controllers;
 public sealed class RecommendationsController(CurrentUserService currentUsers, MangaHubDbContext db,
     MangaDexSource mangaDex) : ControllerBase
 {
+    private sealed record PolicyRow(int Revision, string Mix, string? Previous);
+
+    private async Task<ShelfPolicy> ReadPolicy(CancellationToken ct)
+    {
+        var row = await db.Database.SqlQueryRaw<PolicyRow>("""
+            SELECT revision AS "Revision", mix AS "Mix", previous AS "Previous" FROM shelf_ranking_policy WHERE id = 1
+            """).SingleAsync(ct);
+        return new(row.Revision, JsonSerializer.Deserialize<RankingMix>(row.Mix)!,
+            row.Previous == null ? null : JsonSerializer.Deserialize<RankingMix>(row.Previous));
+    }
+
+    [HttpPut("shelf-policy")]
+    public async Task<IActionResult> Publish(PublishShelfRule request, CancellationToken ct)
+    {
+        var user = await currentUsers.GetCurrentUserAsync(Request, ct);
+        if (user == null) return Unauthorized();
+        if (!CurrentUserService.IsAdmin(user)) return StatusCode(403);
+        if (request.Mix is not { Valid: true }) return BadRequest("Invalid ranking weights.");
+        var changed = await db.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE shelf_ranking_policy SET previous = mix, mix = {JsonSerializer.Serialize(request.Mix)},
+                revision = revision + 1 WHERE id = 1 AND revision = {request.Revision}
+            """, ct);
+        if (changed == 0) return Conflict("Live weights changed. Refresh before publishing.");
+        return Ok(await ReadPolicy(ct));
+    }
+
     [HttpGet]
     public async Task<IActionResult> Get(bool discover = false, bool readableOnly = true, Guid? basedOn = null,
         string? genres = null, bool forReaders = false, bool compareVectors = false, CancellationToken cancellationToken = default,
@@ -120,20 +147,24 @@ public sealed class RecommendationsController(CurrentUserService currentUsers, M
             }
         }
 
+        var policy = discover ? null : await ReadPolicy(cancellationToken);
         if (rankingLab)
         {
             Response.Headers.CacheControl = "private, no-store";
             return Ok(new RankingSnapshot(user.Id, candidates.ToArray(),
-                titles.ToDictionary(pair => pair.Key, pair => pair.Value.CoverUrl)));
+                titles.ToDictionary(pair => pair.Key, pair => pair.Value.CoverUrl),
+                shelf.Where(x => x.ReadingStatus == "done").Select(x => x.MangaEntryId.ToString()).ToArray(), policy!));
         }
         var ranked = MangaRecommendations.Rank(discover ? RecommendationScope.CatalogDiscovery : RecommendationScope.Shelf,
-            candidates, history, discover ? 12 : 6, readableOnly: !discover && readableOnly, filters: filters);
+            candidates, history, discover ? 12 : 6, readableOnly: !discover && readableOnly, filters: filters,
+            weights: policy?.Mix);
         RecommendationPick ToPick(MangaRecommendation result) => new(titles[result.Candidate.Key],
             result.Reason, result.RelatedTitle, discover && existingTitles.Contains(result.Candidate.Title.Trim()));
         var baseline = compareVectors && seed is not null
             ? MangaRecommendations.Rank(RecommendationScope.Shelf,
                 candidates.Select(item => item with { Features = item.Features with { SynopsisVector = null } }),
-                [], 6, readableOnly, filters with { BasedOn = seed with { Features = seed.Features with { SynopsisVector = null } } })
+                [], 6, readableOnly, filters with { BasedOn = seed with { Features = seed.Features with { SynopsisVector = null } } },
+                policy!.Mix with { Vector = 0 })
                 .Select(ToPick).ToArray()
             : null;
         return Ok(new RecommendationResponse(ranked.Select(ToPick).ToArray(),

@@ -1,3 +1,32 @@
+fieldset { border: 0; min-width: 0; padding: 0; margin: 0; }
+.controls { margin-bottom: 1rem; }
+.game { width: 100%; max-width: 850px; margin-inline: auto; }
+.actions, .reference { display: flex; align-items: center; justify-content: center; gap: .65rem; flex-wrap: wrap; }
+.reference { flex-wrap: nowrap; margin: 1rem auto; max-width: 520px; overflow-wrap: anywhere; }
+.reference b { display: block; }
+.duel {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: .75rem;
+    margin: 1.25rem auto;
+    max-width: 580px;
+}
+.duel button {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    border: 1px solid var(--mud-palette-divider);
+    color: inherit;
+    background: var(--mud-palette-background);
+    padding: .5rem;
+    border-radius: 8px;
+    cursor: pointer;
+    font: inherit;
+    overflow-wrap: anywhere;
+}
+.duel button:hover, .duel button:focus-visible { border-color: var(--mud-palette-primary); }
+.duel .cover { width: 100%; margin-bottom: .6rem; background: var(--mud-palette-surface); }
+.duel .cover img { object-fit: contain; }
 .layout, .controls, .seeds {
     display: grid;
     gap: 1rem;

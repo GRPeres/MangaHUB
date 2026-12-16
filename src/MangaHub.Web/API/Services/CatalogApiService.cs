@@ -1,3 +1,4 @@
+using MangaHub.Core.Services;
 using MangaHub.Web.Services;
 using RecommendationResponse = MangaHub.Core.Dto.RecommendationResponse;
 using CatalogTastePreference = MangaHub.Core.Dto.CatalogTastePreference;
@@ -13,6 +14,9 @@ public sealed class CatalogApiService(ApiHttpClient api, AppRefreshService refre
 
     public Task<MangaHub.Core.Services.RankingSnapshot?> GetRankingSnapshotAsync() =>
         api.GetAsync<MangaHub.Core.Services.RankingSnapshot>("/api/recommendations?rankingLab=true");
+
+    public Task<ShelfPolicy?> PublishRankingAsync(PublishShelfRule rule) =>
+        api.SendAsync<PublishShelfRule, ShelfPolicy>(HttpMethod.Put, "/api/recommendations/shelf-policy", rule);
 
     public sealed record DiscoveryAvailability(string? Language, bool Performed);
 

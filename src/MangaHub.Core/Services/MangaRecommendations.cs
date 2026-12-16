@@ -37,9 +37,12 @@ public static class MangaRecommendations
         int limit,
         bool readableOnly = false,
         RecommendationFilters? filters = null,
-        double vectorWeight = .30)
+        RankingMix? weights = null)
     {
         if (limit <= 0) return [];
+        var mix = weights ?? new RankingMix();
+        if (!mix.Valid) throw new ArgumentOutOfRangeException(nameof(weights));
+        var vectorWeight = mix.Vector / 100d;
 
         var seed = filters?.BasedOn;
         var seedFeatures = seed is null ? null : Normalize(seed.Features);
@@ -101,7 +104,7 @@ public static class MangaRecommendations
                 RecommendationAvailability.Unavailable => 0,
                 _ => .5
             };
-            var score = hasPositiveHistory ? .55 * taste + .25 * popularity + .20 * readability
+            var score = hasPositiveHistory ? mix.Score(taste, popularity, readability)
                 : .25 * taste + .45 * popularity + .30 * readability;
             var reason = seed is not null || (positive >= .2 && positive + negative > 0) ? RecommendationReason.SimilarReading
                 : popularity >= .75 ? RecommendationReason.Popular

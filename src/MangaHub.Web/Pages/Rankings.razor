@@ -19,11 +19,80 @@ else
         <div class="line">
             <MudText Typo="Typo.h2">Shelf rankings</MudText>
             <MudTooltip Text="Refresh catalog">
-                <MudIconButton Icon="@Icons.Material.Filled.Refresh" aria-label="Refresh catalog" OnClick="Load" />
+                <MudIconButton Icon="@Icons.Material.Filled.Refresh" Disabled="@(publishing || fitting)" aria-label="Refresh catalog" OnClick="Load" />
             </MudTooltip>
         </div>
+        @if (error != null) { <MudAlert Severity="Severity.Warning">@error</MudAlert> }
+        @if (notice != null) { <MudAlert Severity="Severity.Success">@notice</MudAlert> }
         @if (snapshot is not null)
         {
+            @if (playing)
+            {
+                <section class="game">
+                    <div class="line">
+                        <MudText Typo="Typo.h5">Which would you recommend?</MudText>
+                        <MudButton Disabled="@fitting" OnClick="@(() => playing = false)">Back to rankings</MudButton>
+                    </div>
+                    <div class="line">
+                        <MudSwitch T="bool" Disabled="@fitting" Color="Color.Primary" @bind-Value="completedOnly" @bind-Value:after="Next">Completed only (@completed.Count)</MudSwitch>
+                        <strong>@votes.Count votes · @votes.Select(v => v.Reference).Distinct().Count() reference titles</strong>
+                    </div>
+                    @if (round is { } r)
+                    {
+                        <div class="reference">@Cover(r.Reference)<span>For a reader who liked <b>@r.Reference.Title</b></span></div>
+                        <div class="duel" @key="r">
+                            @foreach (var item in new[] { r.Left, r.Right })
+                            {
+                                <button disabled="@fitting" @onclick="@(() => Vote(item.Key))">
+                                    @Cover(item)
+                                    <b>@item.Title</b>
+                                    <small>@string.Join(" · ", item.Features.Genres.Take(3))</small>
+                                </button>
+                            }
+                        </div>
+                    }
+                    else
+                    {
+                        <p>No more matching pairs in this pool.</p>
+                    }
+                    <div class="actions">
+                        <MudButton StartIcon="@Icons.Material.Filled.Undo" Disabled="@(fitting || votes.Count == 0)" OnClick="Undo">Undo vote</MudButton>
+                        <MudButton Disabled="@(fitting || round == null)" OnClick="@(() => Vote(null))">Skip pair</MudButton>
+                        <MudButton Color="Color.Primary" Variant="Variant.Filled" Disabled="@(fitting || votes.Count == 0)" OnClick="Preview">@(fitting ? "Comparing..." : "Preview suggested rule")</MudButton>
+                    </div>
+                    <p>All votes on this device count toward the suggestion. Shelf ratings stay unchanged.</p>
+                </section>
+            }
+            else
+            {
+            <div class="line">
+                <MudButton StartIcon="@Icons.Material.Filled.CompareArrows" Disabled="@publishing" Variant="Variant.Filled" Color="Color.Primary" OnClick="StartGame">Play matchups (@votes.Count)</MudButton>
+                <div class="actions">
+                    @if (snapshot.Policy.Previous is { } prior)
+                    {
+                        <MudButton Disabled="@publishing" OnClick="@(() => SetMix(prior))">Preview previous rule</MudButton>
+                    }
+                    <MudButton Disabled="@(mix == Live || publishing || confirming)" Variant="Variant.Outlined" Color="Color.Primary" OnClick="@(() => confirming = true)">Publish to Shelf</MudButton>
+                </div>
+            </div>
+            @if (fit != null && mix == fit.Mix)
+            {
+                <MudAlert Severity="Severity.Info">
+                    Trial matches <b>@fit.TrialMatches of @fit.Total</b> votes. Live matches <b>@fit.LiveMatches of @fit.Total</b>.
+                    @(mix == Live ? "No improvement found." : "This measures agreement on your votes, not future accuracy.")
+                </MudAlert>
+            }
+            @if (confirming)
+            {
+                <section>
+                    <MudText Typo="Typo.h6">Change Shelf recommendations for all readers?</MudText>
+                    <p>Similarity @Live.Taste% → @mix.Taste% · Popularity @Live.Popularity% → @mix.Popularity% · Readability @Live.Readability% → @mix.Readability% · Vectors @Live.Vector% → @mix.Vector%</p>
+                    <p>Catalog discovery, cold-start weights and preview filters stay unchanged.</p>
+                    <MudButton Color="Color.Primary" Variant="Variant.Filled" Disabled="@publishing" OnClick="Publish">Confirm publish</MudButton>
+                    <MudButton Disabled="@publishing" OnClick="@(() => confirming = false)">Cancel</MudButton>
+                </section>
+            }
+            <fieldset disabled="@publishing">
             <div class="controls">
                 <MudAutocomplete T="RecommendationCandidate" Label="Based on a title" Value="seed" ValueChanged="Choose"
                     SearchFunc="FindSeed" ToStringFunc="@(x => x?.Title ?? "")" Clearable="true" Variant="Variant.Outlined" />
@@ -37,7 +106,7 @@ else
                     <section>
                         <div class="line">
                             <MudText Typo="Typo.h6">Trial weights</MudText>
-                            <MudButton OnClick="@(() => SetMix(new()))">Reset</MudButton>
+                            <MudButton OnClick="@(() => SetMix(Live))">Reset to live</MudButton>
                         </div>
                         @Slider("Similarity", mix.Taste, v => SetMix(mix with { Taste = v, Popularity = Math.Min(100-v, mix.Popularity) }))
                         @Slider("Popularity", mix.Popularity, v => SetMix(mix with { Popularity = v, Taste = Math.Min(100-v, mix.Taste) }))
@@ -50,8 +119,9 @@ else
                         {
                             <p>No vector for this title. Similarity uses metadata only.</p>
                         }
-                        <MudButton Class="mt-3" Variant="Variant.Outlined" Color="Color.Primary" OnClick="@(() => SetMix(new(Vector: 0)))">Without vectors</MudButton>
-                        <p>Preview only. Live rankings stay unchanged.</p>
+                        <MudButton Class="mt-3" Variant="Variant.Outlined" Color="Color.Primary" OnClick="@(() => SetMix(mix with { Vector = 0 }))">Without vectors</MudButton>
+                        <MudButton Class="mt-3" OnClick="@(() => SetMix(new()))">Factory defaults</MudButton>
+                        <p>Live rankings stay unchanged until published.</p>
                     </section>
                     <section>
                         <div class="line">
@@ -80,7 +150,7 @@ else
                         <MudButton Color="Color.Primary" Variant="Variant.Filled" Disabled="@(picks.Count == 0 || fitting)" OnClick="Fit" StartIcon="@Icons.Material.Filled.Tune">@(fitting ? "Testing..." : "Find best fit")</MudButton>
                         @if (fitMessage != null) { <p role="status">@fitMessage</p> }
                     </section>
-                    @Ranking("Live weights", live, new())
+                    @Ranking("Live weights", live, Live)
                     @Ranking("Trial weights", trial, mix)
                 </div>
             }
@@ -96,8 +166,9 @@ else
                     }
                 </div>
             }
+            </fieldset>
+            }
         }
-        @if (error != null) { <MudAlert Severity="Severity.Warning">@error</MudAlert> }
     </MudStack>
 }
 
