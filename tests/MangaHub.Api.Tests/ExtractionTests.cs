@@ -11,6 +11,62 @@ namespace MangaHub.Api.Tests;
 public sealed class ExtractionTests
 {
     [Fact]
+    public void MixedResponseRequiresExplicitSkips()
+    {
+        var lines = LabTranslator.Parse("""[{"page":0,"id":1,"translation":"Oi!"},{"page":0,"id":2,"skip":"unreadable"}]""", [(0,1),(0,2)]);
+        Assert.Equal("Oi!", lines[0].Translation);
+        Assert.Equal("unreadable", lines[1].SkipReason);
+        Assert.Throws<ArgumentException>(() => LabTranslator.Parse("""[{"page":0,"id":2,"skip":"unknown"}]""", [(0,2)]));
+        Assert.Throws<ArgumentException>(() => LabTranslator.Parse("""[{"page":0,"id":2,"skip":"credits","translation":"x"}]""", [(0,2)]));
+        foreach (var type in new[]{"credits","watermark","page-number","effect"})
+            Assert.Empty(LabTranslator.TranslationRegions([Line(1,.1,"text") with { Type=type }]));
+    }
+
+    [Fact]
+    public async Task MissingIdRetriesOnceWithTextOnly()
+    {
+        int calls = 0;
+        var batch = await LabTranslator.Send([], [(0,1)], "test", ["text"], ["text","image"], 1, true, (parts, _) =>
+        {
+            Assert.Equal(++calls == 1 ? 2 : 1, parts.Count);
+            Assert.Equal("text", parts[0]);
+            return Task.FromResult(new ChatGptProposalProvider.Completion(
+                calls == 1 ? "[]" : """[{"page":0,"id":1,"translation":"Oi!"}]""", 5, 3));
+        }, default);
+        Assert.True(batch.TextFallback);
+        Assert.Equal(10, batch.InputTokens);
+        Assert.Equal(6, batch.OutputTokens);
+        Assert.Equal("Oi!", Assert.Single(batch.Lines).Translation);
+    }
+
+    [Theory]
+    [InlineData(0,true,1)]
+    [InlineData(1,false,1)]
+    [InlineData(1,true,2)]
+    public async Task InvalidResponseHasBoundedAttempts(int images, bool allow, int limit)
+    {
+        int calls = 0;
+        await Assert.ThrowsAsync<ArgumentException>(() => LabTranslator.Send([], [(0,1)], "test", [], [], images, allow, (_, _) =>
+        {
+            calls++;
+            return Task.FromResult(new ChatGptProposalProvider.Completion("[]", 1, 1));
+        }, default));
+        Assert.Equal(limit, calls);
+    }
+
+    [Fact]
+    public async Task AuthFailureAndCallerCancellationDoNotRetry()
+    {
+        int calls = 0;
+        using var stop = new CancellationTokenSource();
+        await Assert.ThrowsAsync<ChatGptRequestException>(() => LabTranslator.Send([], [], "test", [], [], 1, true,
+            (_, _) => { calls++; throw new ChatGptRequestException("Auth", null, false); }, default));
+        await Assert.ThrowsAsync<OperationCanceledException>(() => LabTranslator.Send([], [], "test", [], [], 1, true,
+            (_, _) => { calls++; stop.Cancel(); throw new OperationCanceledException(); }, stop.Token));
+        Assert.Equal(2, calls);
+    }
+
+    [Fact]
     public void TranslationRequiresExactPageAndRegionPairs()
     {
         const string first = """{"page":0,"id":1,"translation":"Bom dia!"}""";

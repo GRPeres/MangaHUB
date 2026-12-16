@@ -89,7 +89,11 @@ public sealed class ChatGptProposalProvider(IConfiguration configuration, IHttpC
                 }
                 catch (JsonException) { }
             }
-            throw new ChatGptRequestException($"OpenAI returned HTTP {(int)response.StatusCode}", code, webResearch);
+            throw new ChatGptRequestException($"OpenAI returned HTTP {(int)response.StatusCode}", code, webResearch)
+            {
+                CanRetryWithoutImages = (int)response.StatusCode >= 500 || code is "invalid_image" or "image_too_large"
+                    or "invalid_image_format" or "unsupported_image" or "invalid_image_url" or "context_length_exceeded"
+            };
         }
         using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(token));
         var result = new StringBuilder();
@@ -109,7 +113,8 @@ public sealed class ChatGptProposalProvider(IConfiguration configuration, IHttpC
                     if (result.Length > 24000) throw new InvalidOperationException("ChatGPT proposal exceeded the local response limit.");
                     break;
                 case "response.completed":
-                    if (string.IsNullOrWhiteSpace(result.ToString())) throw new InvalidOperationException("ChatGPT returned no proposal.");
+                    if (string.IsNullOrWhiteSpace(result.ToString()))
+                        throw new ChatGptRequestException("ChatGPT returned no proposal", null, webResearch) { CanRetryWithoutImages = true };
                     int? Count(string name) => node.TryGetProperty("response", out var completed)
                         && completed.TryGetProperty("usage", out var usage) && usage.ValueKind == JsonValueKind.Object
                         && usage.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number
@@ -122,7 +127,7 @@ public sealed class ChatGptProposalProvider(IConfiguration configuration, IHttpC
                     throw new ChatGptRequestException("OpenAI did not complete the response", ReadFailureCode(node), webResearch);
             }
         }
-        throw new ChatGptRequestException("The OpenAI stream ended before completion", null, webResearch);
+        throw new ChatGptRequestException("The OpenAI stream ended before completion", null, webResearch) { CanRetryWithoutImages = true };
     }
 
     private static string? ReadFailureCode(JsonElement node)
@@ -184,4 +189,7 @@ public sealed class ChatGptProposalProvider(IConfiguration configuration, IHttpC
 
 public sealed class ChatGptRequestException(string failure, string? code, bool webResearch)
     : InvalidOperationException(failure + (code is null ? "" : $" ({code})")
-        + (webResearch ? " with web research enabled." : "."));
+        + (webResearch ? " with web research enabled." : "."))
+{
+    public bool CanRetryWithoutImages { get; init; }
+}

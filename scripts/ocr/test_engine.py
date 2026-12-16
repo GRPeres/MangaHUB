@@ -1,10 +1,21 @@
 import unittest
 import numpy as np
-from engine import group, region, classify, bubble_ids, join_words, is_effect
+from engine import group, region, classify, bubble_ids, join_words, is_effect, non_story
 from server import Worker
 
 
 class LabTests(unittest.TestCase):
+    def test_non_story_material(self):
+        edge = [.5,.96,.03,.02]
+        for label in ['MyleneScans','SCANS','Translator\nName','原作：Name']:
+            self.assertEqual('credits', non_story(label, edge, False))
+        self.assertEqual('watermark', non_story('discord.gg/abc', edge, False))
+        self.assertEqual('page-number', non_story('42', edge, False))
+        self.assertIsNone(non_story('42', [.4,.5,.03,.02], False))
+        self.assertIsNone(non_story('42', edge, True))
+        for speech in ['No!', 'Credits are due', 'He scans', 'I need credits']:
+            self.assertIsNone(non_story(speech, edge, False))
+
     def test_preserve_artwork_not_short_speech(self):
         poly = np.array([[0,0],[144,0],[144,93],[0,93]])
         line = ((419,745,144,93), '5m', .16, poly)

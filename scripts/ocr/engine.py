@@ -181,11 +181,29 @@ def is_effect(line, owner, language, width):
     return bool(confidence < .75 and (18 <= angle <= 72 or min(w, h) >= width * .075))
 
 
+def non_story(text, bounds, in_bubble):
+    text = text.strip()
+    if re.search(r'(?i)^(?:https?://|www\.|discord\.gg/|discord\.com/invite/|t\.me/)', text):
+        return "watermark"
+    if re.fullmatch(r'(?i)(?:@[\w.-]{3,}|[\w.-]+\.(?:com|org|net|io|gg|to|me)(?:/\S*)?)', text):
+        return "watermark"
+    if re.match(r'(?i)^(?:translated by\b|(?:scanlations?|credits|原作|作画)(?:$|\s*[:：\n]))', text):
+        return "credits"
+    if in_bubble:
+        return None
+    if re.match(r'(?i)^(?:translat(?:or|ion)|typesett(?:er|ing)|clean(?:er|ing)|proofread(?:er|ing)|redraw(?:er|ing)|quality check)(?:$|\s*[:：\n])', text):
+        return "credits"
+    if re.fullmatch(r'(?i)(?:[\w.-]{1,32})?(?:scans|scanlations|translations?)', text):
+        return "credits"
+    x, y, w, h = bounds
+    if (y < .08 or y+h > .92) and w < .14 and h < .06 and re.fullmatch(r'[-–—·\s]*\d{1,4}[-–—·\s]*', text):
+        return "page-number"
+    return None
+
+
 def classify(text, confidence, count):
     if confidence < .75 or not text.strip():
         return "uncertain"
-    if re.search(r'credits|scanlation|translated by|https?://', text, re.I):
-        return "credits"
     if text.startswith(('[', '【')) or len(text) > 150:
         return "narration"
     return "dialogue"
@@ -243,6 +261,7 @@ class Engine:
             text, score = recognize(self.rec, self.alphabet, image[y:y+b, x:x+a])
             lines[j] = (bounds, text, score, poly)
         effects = {id(line) for line, owner in zip(lines, owners) if is_effect(line, owner, language, w)}
+        enclosed = {id(line) for line, owner in zip(lines, owners) if owner is not None}
         regions = []
         for block in group(lines, rtl, owners):
             # Do not suppress adjacent speech when a sound effect touches it.
@@ -250,7 +269,8 @@ class Engine:
                 subset = [line for line in block if (id(line) in effects) == effect]
                 if subset:
                     item = region(len(regions)+1, subset, w, h, rtl)
-                    if effect:
-                        item['type'] = 'effect'
+                    label = non_story(item['text'], item['bounds'], any(id(line) in enclosed for line in subset))
+                    if label or effect:
+                        item['type'] = label or 'effect'
                     regions.append(item)
         return dict(width=w, height=h, regions=regions)

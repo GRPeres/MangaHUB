@@ -30,6 +30,13 @@ class BenchmarkTests(unittest.TestCase):
         batch = dict(lines=[line], pages=[page], inputTokens=11, outputTokens=7, images=0, elapsedMs=31)
         metrics = assess(result, batch, {})
         self.assertEqual(metrics['numberFlags'], [3])
+        skip = line | dict(translation='', skipReason='unreadable')
+        recovery = assess(result, batch | dict(lines=[skip], textFallback=True), {'3':'Wait'})
+        self.assertEqual(recovery['overlaps'], [0])
+        totals = summary([dict(recovery, quality='original', mode='image')])[0]
+        self.assertEqual(totals['translationCoverage'], 0)
+        self.assertEqual(totals['textFallbacks'], 1)
+        self.assertEqual(totals['skipped'], 1)
         self.assertEqual(metrics['overlaps'], [])
         for lines in [[], [line,line], [line | dict(id=4)], [line | dict(page=1)]]:
             with self.assertRaises(ValueError):

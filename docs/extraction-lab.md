@@ -171,7 +171,17 @@ a request ceiling. Example for the default five pages:
 ```
 
 This authorizes OpenAI requests, including full page images in image mode
-and on uncertain hybrid pages. No requests by default, no automatic retries.
+and on uncertain hybrid pages. No requests by default. For five pages across
+three modes, a limit of 15 disables retries; 25 allows one text-only fallback
+for each image-bearing request. The interactive lab enables that fallback by
+default. Cancellation, authentication failures and rate limits do not retry.
+
+OCR excludes likely effects, credits, watermarks and page numbers from the
+region list sent for translation. Full images can still show those elements.
+The model must translate or explicitly skip every submitted ID. Missing or
+duplicate IDs invalidate that attempt. Skips count against translation coverage
+and score zero for reviewed lines. A passed response means valid structure;
+check coverage and textFallbacks before comparing translation quality.
 The cap limits calls, not tokens. Each mode gets one page at a time to
 isolate the effect of images; this does not evaluate multi-page continuity.
 Compare identical panel digests. Review unchanged lines and digit changes

@@ -22,9 +22,11 @@ public partial class Extraction
     private readonly HashSet<int> marked = [];
     private readonly Dictionary<int, string> samples = [];
     private record TrialKey(LabPage Page, string Engine, string Direction, string Target, string Mode);
-    private sealed class Trial(Dictionary<int, string> lines)
+    private sealed class Trial(TranslatedLine[] lines, bool fallback)
     {
-        public Dictionary<int, string> Lines { get; } = lines;
+        public Dictionary<int, string> Lines { get; } = lines.Where(l=>l.SkipReason == null).ToDictionary(l=>l.Id,l=>l.Translation);
+        public Dictionary<int, string> Skipped { get; } = lines.Where(l=>l.SkipReason != null).ToDictionary(l=>l.Id,l=>l.SkipReason!);
+        public bool TextFallback { get; } = fallback;
         public int Rating { get; set; }
     }
     private readonly Dictionary<TrialKey, Trial> trials = [];
@@ -55,12 +57,13 @@ public partial class Extraction
             "image" => "OCR text, coordinates and full page images",
             _ => "OCR text, coordinates and full images of pages with uncertain regions"
         };
-        if (!await JS.InvokeAsync<bool>("confirm", $"Send {disclosure} to OpenAI for {end-first} page(s)? This uses your account quota and replaces this mode's temporary translations. Keep the lab open.")) return;
+        var retry = approach == "text" ? "" : " Failed image requests may retry once with text only.";
+        if (!await JS.InvokeAsync<bool>("confirm", $"Send {disclosure} to OpenAI for {end-first} page(s)?{retry} This uses your account quota and replaces this mode's temporary translations. Keep the lab open.")) return;
         translating = true;
         stopTranslation = showOriginal = false;
         error = null;
         var start = first;
-        int images = 0, ms = 0;
+        int images = 0, ms = 0, skipped = 0, fallbacks = 0;
         int? tokens = 0;
         try
         {
@@ -76,7 +79,9 @@ public partial class Extraction
                     break;
                 }
                 foreach (var page in batch.Pages)
-                    trials[Key(page)] = new(batch.Lines.Where(l => l.Page == page.PageIndex).ToDictionary(l=>l.Id, l=>l.Translation));
+                    trials[Key(page)] = new(batch.Lines.Where(l => l.Page == page.PageIndex).ToArray(), batch.TextFallback);
+                skipped += batch.Lines.Count(l => l.SkipReason != null);
+                if (batch.TextFallback) fallbacks++;
                 start += count;
                 images += batch.Images;
                 tokens += batch.InputTokens + batch.OutputTokens;
@@ -88,7 +93,7 @@ public partial class Extraction
         finally
         {
             translating = false;
-            progress = $"{start-first}/{end-first} pages · {images} images sent · {ms/1000.0:F1}s · {tokens?.ToString() ?? "unknown"} tokens";
+            progress = $"{start-first}/{end-first} pages · {images} images sent · {skipped} skipped regions · {fallbacks} text fallbacks · {ms/1000.0:F1}s · {tokens?.ToString() ?? "unknown"} tokens";
         }
     }
     private bool translationMode, showOriginal;

@@ -71,7 +71,8 @@ def extract(call, chapter, index, engine, fresh):
 
 
 def eligible(result):
-    return [r for r in result['output']['regions'] if r['type'] != 'effect' and r['text'].strip()]
+    return [r for r in result['output']['regions']
+            if r['type'] in ('dialogue', 'narration', 'uncertain') and r['text'].strip()]
 
 
 def source_key(result):
@@ -119,12 +120,19 @@ def assess(result, batch, reference):
     page = result['page']
     lines = batch['lines']
     actual = {line['id']: line['translation'].strip() for line in lines}
+    skipped = {line['id']: line['skipReason'] for line in lines if line.get('skipReason')}
     expected = {r['id']: r['text'] for r in eligible(result)}
     if (batch['pages'] != [page] or len(lines) != len(actual) or actual.keys() != expected.keys()
-            or any(line['page'] != page['pageIndex'] for line in lines) or not all(actual.values())):
+            or any(reason not in ('credits','watermark','page-number','effect','unreadable') for reason in skipped.values())
+            or any(line['page'] != page['pageIndex'] for line in lines)
+            or any(bool(text) == (key in skipped) for key, text in actual.items())):
         raise ValueError('Page, count or region mismatch')
     unchanged, number_flags, overlaps = [], [], []
     for key, text in actual.items():
+        if key in skipped:
+            if reference.get(str(key)):
+                overlaps.append(0)
+            continue
         original = expected[key]
         if normalize(text) == normalize(original):
             unchanged.append(key)
@@ -132,7 +140,8 @@ def assess(result, batch, reference):
             number_flags.append(key)
         if reference.get(str(key)):
             overlaps.append(similarity(reference[str(key)], text))
-    return dict(lines=len(actual), unchanged=unchanged, numberFlags=number_flags, overlaps=overlaps,
+    return dict(lines=len(actual)-len(skipped), skipped=skipped, textFallback=batch.get('textFallback', False),
+                unchanged=unchanged, numberFlags=number_flags, overlaps=overlaps,
                 images=batch['images'], ms=batch['elapsedMs'], input=batch['inputTokens'],
                 output=batch['outputTokens'], model=batch.get('model'))
 
@@ -147,8 +156,13 @@ def summary(rows):
         latencies = sorted(r['ms'] for r in ok if not r.get('cold'))
         scores = [v for r in ok for v in r.get('overlaps', [])]
         tokens = [n for r in ok for n in (r.get('input'), r.get('output'))]
+        translated = sum(r['lines'] for r in ok)
+        requested = translated + sum(len(r.get('skipped', {})) for r in ok)
         totals.append(dict(quality=quality, mode=mode, attempted=len(group), passed=len(ok),
+            translationCoverage=translated/requested if requested and mode != 'ocr' else None,
             failed=len(group)-len(ok), regions=sum(r['lines'] for r in ok),
+            skipped=sum(len(r.get('skipped', {})) for r in ok),
+            textFallbacks=sum(r.get('textFallback', False) for r in ok),
             coldMs=[r['ms'] for r in ok if r.get('cold')], warmOrRequestCount=len(latencies),
             medianMs=statistics.median(latencies) if latencies else None,
             p95Ms=latencies[math.ceil(.95*len(latencies))-1] if latencies else None,
@@ -220,6 +234,7 @@ def run(args, call):
         save(path, panel)
     if args.pages * len(args.modes) > args.request_limit:
         raise ValueError('Worst-case request count exceeds --request-limit')
+    retries = args.request_limit - args.pages * len(args.modes)
     report = ROOT / f'{args.panel}-{stamp}.json'
     rows = []
     print('Report:', report, flush=True)
@@ -240,7 +255,7 @@ def run(args, call):
             if result['page'] != dict(chapterId=chapter, pageIndex=index, hash=page['hash']):
                 raise ValueError('Page changed')
             key = source_key(result)
-            if args.modes and (page.get('source') != key or result['engineVersion'] == 'ocr-2'):
+            if args.modes and (page.get('source') != key or result['engineVersion'] in ('ocr-2','ocr-3')):
                 raise ValueError('OCR changed or legacy effects filter. Recheck locally with updated staging.')
             if page.get('source') != key:
                 if any(page.get('reference', {}).values()):
@@ -260,7 +275,9 @@ def run(args, call):
                 try:
                     batch = call('/translate', dict(chapterId=chapter, start=index, count=1,
                         engine=args.engine, direction='auto', mode=mode, target=args.target,
-                        expectedPageHash=page['hash']))
+                        expectedPageHash=page['hash'], allowTextFallback=retries > 0))
+                    if batch.get('textFallback'):
+                        retries -= 1
                     attempt.update(assess(result, batch, page['reference']))
                 except (ValueError, OSError) as exc:
                     attempt['error'] = str(exc)
@@ -273,8 +290,8 @@ def run(args, call):
         if failed:
             return 1
     print(json.dumps(summary(rows), indent=2))
-    if args.modes and not any(r['mode'] in args.modes for r in rows):
-        print('No translatable regions. No provider measurements.')
+    if args.modes and not any(r['mode'] in args.modes and r['lines'] for r in rows):
+        print('No regions translated. Check the panel and skip reasons.')
         return 2
     return 0
 

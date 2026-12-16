@@ -16,6 +16,7 @@ public record LabScore(string Language, string Quality, string Engine, int Pages
 public record LabRun(Guid Id, LabRequest Request, string State, int Done, int Total, string? Error = null, LabScore[]? Scores = null);
 public record LabState(bool Enabled, LabChapter[] Chapters, LabPage[] References, LabRun? Run, bool CanTranslate = false);
 public record TranslationRequest(Guid ChapterId, int Start, int Count, string Engine, string Direction, string Mode, string Target,
-    string? ExpectedPageHash = null);
-public record TranslatedLine(int Page, int Id, string Translation);
-public record TranslationBatch(LabPage[] Pages, TranslatedLine[] Lines, int Images, int ElapsedMs, int? InputTokens, int? OutputTokens, string? Model = null);
+    string? ExpectedPageHash = null, bool AllowTextFallback = true);
+public record TranslatedLine(int Page, int Id, string Translation, string? SkipReason = null);
+public record TranslationBatch(LabPage[] Pages, TranslatedLine[] Lines, int Images, int ElapsedMs,
+    int? InputTokens, int? OutputTokens, string? Model = null, bool TextFallback = false);

@@ -79,7 +79,7 @@ public sealed class ExtractionController(CurrentUserService users, ExtractionRep
         if (reference.Regions.Length > 500 || reference.Regions.Any(r => r is null ||
             r.Text is null || r.Text.Length > 4096 || r.Bounds is not [>= 0, >= 0, > 0, > 0] ||
             r.Bounds[0] + r.Bounds[2] > 1.000001 || r.Bounds[1] + r.Bounds[3] > 1.000001 ||
-            r.Type is not ("dialogue" or "narration" or "credits" or "effect" or "uncertain")) ||
+            r.Type is not ("dialogue" or "narration" or "credits" or "effect" or "uncertain" or "watermark" or "page-number")) ||
             !reference.Regions.Select(r => r.ReadingOrder).Order().SequenceEqual(Enumerable.Range(1, reference.Regions.Length)))
             return BadRequest("Check region bounds and number the regions from 1 without duplicates.");
         if ((await repo.Read(page.ChapterId, page.PageIndex, ct)).Page != page) return Conflict("Page changed.");

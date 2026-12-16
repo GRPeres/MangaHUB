@@ -119,6 +119,7 @@
                 @if (translationMode)
                 {
                     <span>@samples.Count samples · @regions.Count(r=>r.Type=="effect") effects preserved</span>
+                    @if (CurrentTrial?.TextFallback == true) { <span class="tag">Text-only fallback</span> }
                     <MudButton Size="Size.Small" StartIcon="@Icons.Material.Filled.ZoomIn" OnClick="FitText" Disabled="@(showOriginal || samples.Count==0)">Fit text</MudButton>
                     <label><input type="checkbox" @bind="showOriginal"/> Show original</label>
                 }
@@ -200,6 +201,8 @@
                         {
                             <button class="line @(selected==r.Id?"selected":"")" @onclick="()=>selected=r.Id">
                                 <strong>@r.ReadingOrder · @r.Type</strong> @r.Confidence?.ToString("P0")<br/>@(translationMode ? samples.GetValueOrDefault(r.Id,r.Text) : r.Text)
+                                @if (translationMode && !samples.ContainsKey(r.Id) && CurrentTrial?.Skipped.GetValueOrDefault(r.Id) is {} reason)
+                                { <span class="tag">Skipped: @reason</span> }
                             </button>
                         }
                     </div>
@@ -225,7 +228,7 @@
                             <textarea aria-label="Original text" value="@edit.Text" @onchange="e=>Change(edit with {Text=e.Value?.ToString()??string.Empty})"></textarea>
                             <div class="toolbar">
                                 <select aria-label="Region type" value="@edit.Type" @onchange="e=>Change(edit with {Type=e.Value!.ToString()!})">
-                                    @foreach (var t in new[]{"dialogue","narration","credits","effect","uncertain"}) { <option value="@t">@t</option> }
+                                    @foreach (var t in new[]{"dialogue","narration","credits","watermark","page-number","effect","uncertain"}) { <option value="@t">@t</option> }
                                 </select>
                                 <MudIconButton Icon="@Icons.Material.Filled.ArrowUpward" OnClick="()=>Move(edit,-1)" aria-label="Earlier"/>
                                 <MudIconButton Icon="@Icons.Material.Filled.ArrowDownward" OnClick="()=>Move(edit,1)" aria-label="Later"/>
