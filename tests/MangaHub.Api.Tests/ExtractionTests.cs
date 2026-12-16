@@ -10,6 +10,71 @@ namespace MangaHub.Api.Tests;
 
 public sealed class ExtractionTests
 {
+    [Fact]
+    public void TranslationRequiresExactPageAndRegionPairs()
+    {
+        const string first = """{"page":0,"id":1,"translation":"Bom dia!"}""";
+        const string second = """{"page":1,"id":1,"translation":"Oi!"}""";
+        HashSet<(int, int)> expected = [(0,1), (1,1)];
+        var lines = LabTranslator.Parse($"[{second},{first}]", expected);
+        Assert.Equal("Bom dia!", lines.Single(x=>x.Page == 0).Translation);
+        Assert.Throws<ArgumentException>(()=>LabTranslator.Parse($"[{first}]", expected));
+        Assert.Throws<ArgumentException>(()=>LabTranslator.Parse($"[{first},{first}]", expected));
+        Assert.Throws<ArgumentException>(()=>LabTranslator.Parse($"[{second}]", [(0,1)]));
+        Assert.Throws<ArgumentException>(()=>LabTranslator.Parse("""[{"id":1,"translation":"x"}]""", [(0,1)]));
+    }
+
+    [Fact]
+    public void LabTranslationControlsImageDisclosureAndBatchSize()
+    {
+        var line = Line(1,.1,"Hi");
+        Assert.False(LabTranslator.IncludeImage("text", [line]));
+        Assert.True(LabTranslator.IncludeImage("hybrid", [line]));
+        Assert.False(LabTranslator.IncludeImage("hybrid", [line with { Confidence=.9 }]));
+        Assert.True(LabTranslator.IncludeImage("image", [line with { Confidence=.9 }]));
+        var request = new TranslationRequest(Guid.NewGuid(),0,3,"small","auto","text","pt-BR");
+        Assert.True(LabTranslator.Valid(request));
+        Assert.False(LabTranslator.Valid(request with { Count=4 }));
+        Assert.False(LabTranslator.Valid(request with { Mode="unexpected" }));
+        Assert.False(LabTranslator.Valid(request with { Target="arbitrary prompt" }));
+    }
+
+    private sealed class FakeOpenAI : HttpMessageHandler, IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name) => new(this, false);
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage message, CancellationToken ct)
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(await message.Content!.ReadAsStringAsync(ct));
+            var payload = doc.RootElement;
+            Assert.False(payload.GetProperty("store").GetBoolean());
+            Assert.Equal(0, payload.GetProperty("tools").GetArrayLength());
+            Assert.Equal("Hello", payload.GetProperty("input")[0].GetProperty("content")[0].GetProperty("text").GetString());
+            return new(System.Net.HttpStatusCode.OK) { Content = new StringContent("""
+                data: {"type":"response.output_text.delta","delta":"Oi"}
+                data: {"type":"response.output_text.delta","delta":"!"}
+                data: {"type":"response.completed","response":{"usage":{"input_tokens":10,"output_tokens":2}}}
+                """) };
+        }
+    }
+
+    [Fact]
+    public async Task TranslationStreamReturnsUsageWithoutWebSearch()
+    {
+        var file = Path.GetTempFileName();
+        try
+        {
+            await File.WriteAllTextAsync(file, """{"access_token":"fake","expires_at":"2099-01-01T00:00:00Z"}""");
+            var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string,string?> {
+                ["MangaHub:IssueProposals:ChatGptCredentialFile"] = file
+            }).Build();
+            using var fake = new FakeOpenAI();
+            var provider = new ChatGptProposalProvider(config, fake);
+            var reply = await provider.TranslateAsync("test", "Translate", [new { type="input_text", text="Hello" }], default);
+            Assert.Equal(new ChatGptProposalProvider.Completion("Oi!",10,2), reply);
+        }
+        finally { File.Delete(file); }
+    }
+
     static LabRegion Line(int n, double x, string text) => new(n, [x, .2, .2, .2], text, n, "dialogue");
     static LabScore Score(LabRegion[] expected, LabRegion[] actual)
     {

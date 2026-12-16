@@ -13,4 +13,7 @@ public record LabPreview(LabPage Page, string Image, LabResult[] Results, LabRef
 public record LabScore(string Language, string Quality, string Engine, int Pages, double? Recall,
     double? Precision, double? Placement, double? Accuracy, double? Order, double? WarmMs, int? PeakMiB);
 public record LabRun(Guid Id, LabRequest Request, string State, int Done, int Total, string? Error = null, LabScore[]? Scores = null);
-public record LabState(bool Enabled, LabChapter[] Chapters, LabPage[] References, LabRun? Run);
+public record LabState(bool Enabled, LabChapter[] Chapters, LabPage[] References, LabRun? Run, bool CanTranslate = false);
+public record TranslationRequest(Guid ChapterId, int Start, int Count, string Engine, string Direction, string Mode, string Target);
+public record TranslatedLine(int Page, int Id, string Translation);
+public record TranslationBatch(LabPage[] Pages, TranslatedLine[] Lines, int Images, int ElapsedMs, int? InputTokens, int? OutputTokens);

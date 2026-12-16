@@ -21,6 +21,76 @@ public partial class Extraction
     private List<LabRegion> regions = [];
     private readonly HashSet<int> marked = [];
     private readonly Dictionary<int, string> samples = [];
+    private record TrialKey(LabPage Page, string Engine, string Direction, string Target, string Mode);
+    private sealed class Trial(Dictionary<int, string> lines)
+    {
+        public Dictionary<int, string> Lines { get; } = lines;
+        public int Rating { get; set; }
+    }
+    private readonly Dictionary<TrialKey, Trial> trials = [];
+    private string target = "pt-BR", approach = "text";
+    private int batchSize = 3;
+    private bool translating, stopTranslation;
+    private string? progress;
+    private TrialKey Key(LabPage page) => new(page, engine, direction, target, approach);
+    private Trial? CurrentTrial => preview == null || referenceView ? null : trials.GetValueOrDefault(Key(preview.Page));
+    private IEnumerable<KeyValuePair<TrialKey, Trial>> Comparisons => preview == null || referenceView ? [] : trials.Where(t =>
+        t.Key.Mode != approach && t.Key == (Key(preview.Page) with { Mode = t.Key.Mode }));
+
+    private void RestoreTrial()
+    {
+        expanded = null;
+        samples.Clear();
+        if (CurrentTrial is {} trial)
+            foreach (var pair in trial.Lines) samples[pair.Key] = pair.Value;
+    }
+
+    private async Task Translate(bool whole)
+    {
+        if (Locked || translating || chapter == null || referenceView || preview == null) return;
+        var first = whole ? 0 : index;
+        var end = whole ? chapter.Pages : index + 1;
+        var disclosure = approach switch {
+            "text" => "OCR text and coordinates only",
+            "image" => "OCR text, coordinates and full page images",
+            _ => "OCR text, coordinates and full images of pages with uncertain regions"
+        };
+        if (!await JS.InvokeAsync<bool>("confirm", $"Send {disclosure} to OpenAI for {end-first} page(s)? This uses your account quota and replaces this mode's temporary translations. Keep the lab open.")) return;
+        translating = true;
+        stopTranslation = showOriginal = false;
+        error = null;
+        var start = first;
+        int images = 0, ms = 0;
+        int? tokens = 0;
+        try
+        {
+            while (start < end && !stopTranslation && !lifetime.IsCancellationRequested)
+            {
+                int count = Math.Min(batchSize, end-start);
+                progress = $"Translating pages {start+1}–{start+count} of {chapter.Pages}";
+                StateHasChanged();
+                var response = await Api.Translate(new(chapter.Id, start, count, engine, direction, approach, target));
+                if (!response.Success || response.Value is not {} batch)
+                {
+                    error = response.Error ?? "Translation failed.";
+                    break;
+                }
+                foreach (var page in batch.Pages)
+                    trials[Key(page)] = new(batch.Lines.Where(l => l.Page == page.PageIndex).ToDictionary(l=>l.Id, l=>l.Translation));
+                start += count;
+                images += batch.Images;
+                tokens += batch.InputTokens + batch.OutputTokens;
+                ms += batch.ElapsedMs;
+                RestoreTrial();
+            }
+        }
+        catch (Exception) { error = "Translation interrupted. Check the connection."; }
+        finally
+        {
+            translating = false;
+            progress = $"{start-first}/{end-first} pages · {images} images sent · {ms/1000.0:F1}s · {tokens?.ToString() ?? "unknown"} tokens";
+        }
+    }
     private bool translationMode, showOriginal;
     private LabRegion? expanded;
     private ElementReference pageElement;
@@ -31,6 +101,11 @@ public partial class Extraction
         var text = e.Value?.ToString() ?? "";
         if (string.IsNullOrWhiteSpace(text)) samples.Remove(id);
         else samples[id] = text;
+        if (CurrentTrial is {} trial)
+        {
+            if (samples.TryGetValue(id, out var line)) trial.Lines[id] = line;
+            else trial.Lines.Remove(id);
+        }
     }
 
     private void Pick(LabRegion region)
@@ -57,7 +132,7 @@ public partial class Extraction
     }
     private static readonly string[] Axes = ["Left", "Top", "Width", "Height"];
     private bool Busy => run?.State is "Running" or "Queued" or "Waiting for memory";
-    private bool Locked => Busy || dirty || loading || engine == "" || preview == null;
+    private bool Locked => translating || Busy || dirty || loading || engine == "" || preview == null;
     private static string Label(string name) => name switch { "small" => "PP-OCRv6 Small", "hybrid" => "Manga + multilingual", "manga" => "PP-OCRv6 Manga", _ => "Korean v5" };
     private static string Position(LabRegion r) => FormattableString.Invariant($"left:{100 * r.Bounds[0]}%;top:{100 * r.Bounds[1]}%;width:{100 * r.Bounds[2]}%;height:{100 * r.Bounds[3]}%");
 
@@ -148,7 +223,7 @@ public partial class Extraction
     {
         referenceView = reference;
         expanded = null;
-        samples.Clear();
+        RestoreTrial();
         regions = [.. source.OrderBy(r => r.ReadingOrder)];
         marked.Clear();
         selected = 0;

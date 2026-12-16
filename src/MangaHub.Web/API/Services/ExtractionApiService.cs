@@ -5,6 +5,8 @@ public sealed class ExtractionApiService(ApiHttpClient api)
 {
     const string Root = "/api/admin/text-extraction";
     public Task<LabState?> State() => api.GetAsync<LabState>(Root);
+    public Task<ApiCallResult<TranslationBatch>> Translate(TranslationRequest request) =>
+        api.SendWithResultAsync<TranslationRequest, TranslationBatch>(HttpMethod.Post, Root + "/translate", request);
     public Task<LabPreview?> Page(Guid chapter, int index) => api.GetAsync<LabPreview>($"{Root}/page/{chapter}/{index}");
     public Task<LabRun?> Run() => api.GetAsync<LabRun>(Root + "/run");
     public Task<ApiCallResult<LabRun>> Start(LabRequest request) =>

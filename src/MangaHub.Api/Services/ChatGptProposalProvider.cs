@@ -49,7 +49,7 @@ public sealed class ChatGptProposalProvider(IConfiguration configuration, IHttpC
         {
             var text = await SendDraftAsync(model, instructions, input, token, webResearch);
             lock (statusLock) lastVerifiedAt = DateTimeOffset.UtcNow;
-            return text;
+            return text.Text;
         }
         catch
         {
@@ -58,7 +58,12 @@ public sealed class ChatGptProposalProvider(IConfiguration configuration, IHttpC
         }
     }
 
-    private async Task<string> SendDraftAsync(string model, string instructions, string input, CancellationToken token, bool webResearch)
+    public record Completion(string Text, int? InputTokens, int? OutputTokens);
+
+    public Task<Completion> TranslateAsync(string model, string instructions, List<object> content, CancellationToken token) =>
+        SendDraftAsync(model, instructions, content, token, false);
+
+    private async Task<Completion> SendDraftAsync(string model, string instructions, object input, CancellationToken token, bool webResearch)
     {
         var credentials = await GetCredentialsAsync(token);
         using var client = clients.CreateClient();
@@ -105,7 +110,12 @@ public sealed class ChatGptProposalProvider(IConfiguration configuration, IHttpC
                     break;
                 case "response.completed":
                     if (string.IsNullOrWhiteSpace(result.ToString())) throw new InvalidOperationException("ChatGPT returned no proposal.");
-                    return evidence?.Complete(node.GetProperty("response"), result.ToString()) ?? result.ToString();
+                    int? Count(string name) => node.TryGetProperty("response", out var completed)
+                        && completed.TryGetProperty("usage", out var usage) && usage.ValueKind == JsonValueKind.Object
+                        && usage.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number
+                        && value.TryGetInt32(out var count) ? count : null;
+                    return new(evidence?.Complete(node.GetProperty("response"), result.ToString()) ?? result.ToString(),
+                        Count("input_tokens"), Count("output_tokens"));
                 case "response.failed":
                 case "response.incomplete":
                 case "error":

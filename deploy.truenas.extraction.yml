@@ -26,10 +26,14 @@ services:
       MangaHub__JwtSecret: ${LAB_JWT:?set a staging signing key}
       MangaHub__MangaDexCachePath: /tmp/staging-cache
       MangaHub__Extraction__Enabled: 'true'
+      MangaHub__Extraction__TranslationEnabled: ${LAB_TRANSLATE:-false}
+      MangaHub__IssueProposals__Model: ${LAB_MODEL:-}
+      MangaHub__IssueProposals__ChatGptCredentialFile: /lab-auth/chatgpt.json
       MangaHub__Extraction__Token: ${LAB_OCR_TOKEN:?set a dedicated random token}
       MangaHub__Extraction__CachePath: /lab
       FrontendOrigin: ${LAB_ORIGIN:-http://localhost:15089}
     volumes:
+      - lab-auth:/lab-auth
       - type: bind
         source: ${LAB_ACTIVE:?absolute path to active mangadex directory}
         target: /lab/mangadex
@@ -63,3 +67,4 @@ services:
     restart: unless-stopped
 volumes:
   lab-db:
+  lab-auth:

@@ -96,6 +96,7 @@ builder.Services.AddScoped<MangaDexIdentityAuditService>();
 builder.Services.AddScoped<MangaDexReleaseStallService>();
 builder.Services.AddHostedService<IssueProposalScheduleWorker>();
 builder.Services.AddSingleton<ChatGptProposalProvider>();
+builder.Services.AddScoped<LabTranslator>();
 builder.Services.AddScoped<OpenLibraryService>();
 builder.Services.AddScoped<MangaDexCatalogMatchService>();
 builder.Services.AddScoped<MangaDexTitleMatchService>();

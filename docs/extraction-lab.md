@@ -87,6 +87,36 @@ new work. Ordinary results expire on startup or a new run after 30 days;
 references survive. Bump ExtractionRepository.Version when changing inference
 or pinned artifacts. A page hash change invalidates that page's results.
 
+## Optional translation trials (dev only)
+
+Translation is off by default. In the isolated staging Compose project set
+`LAB_TRANSLATE=true` and `LAB_MODEL` to the Responses model used for your
+ChatGPT integration. Authorize a separate staging connection using
+`scripts/connect-mangahub-chatgpt.py` and a separate host ID. Do not reuse a
+production refresh token. From the staging Compose directory, with that
+project selected and the API running, install the protected credential:
+
+    docker compose -f deploy.truenas.extraction.yml cp ./chatgpt.json mangahub-api:/lab-auth/chatgpt.json
+    docker compose -f deploy.truenas.extraction.yml exec mangahub-api chmod 600 /lab-auth/chatgpt.json
+
+Use the actual private file path outside the repository instead of ./chatgpt.json.
+The writable lab-auth volume allows token renewal. Refresh the lab inventory.
+No provider credential is required for OCR or manual preview.
+
+In Admin > Operations > Test text extraction, extract a page or chapter first.
+Select the OCR output (not the reviewed reference), turn on Translation preview
+and try one page in Text only mode. OpenAI receives OCR text, language,
+region types and coordinates. Hybrid includes the full image for any page
+with uncertain regions or confidence below 80% or missing. Text and images
+includes every page with text. Nothing is sent until confirmation.
+
+Keep the lab open during sequential chapter requests. Stop takes effect after
+the current group. Groups are limited to 1-3 pages, 100 regions, 10,000 OCR
+characters and 12 MiB of images. On failure, earlier groups remain available.
+Select a region to compare alternate modes for that target. Translations,
+edits and ratings live only in the current lab view, keyed by page hash,
+OCR engine, direction, mode and target. No translated reader files are created.
+
 ## Development checks
 
 Build the isolated Compose stack with project name mh-ocr-test and LAB_CONTEXT=.

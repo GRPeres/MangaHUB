@@ -8,7 +8,7 @@ namespace MangaHub.Api.Controllers;
 
 [ApiController, Route("api/admin/text-extraction"), ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public sealed class ExtractionController(CurrentUserService users, ExtractionRepository repo,
-    ExtractionWorker worker) : ControllerBase, IAsyncActionFilter
+    ExtractionWorker worker, LabTranslator translator) : ControllerBase, IAsyncActionFilter
 {
     [NonAction]
     public async Task OnActionExecutionAsync(ActionExecutingContext context, ActionExecutionDelegate next)
@@ -31,7 +31,20 @@ public sealed class ExtractionController(CurrentUserService users, ExtractionRep
 
     [HttpGet]
     public async Task<LabState> State(CancellationToken ct) => !repo.Enabled ? new(false, [], [], null) :
-        new(true, await repo.Inventory(ct), (await repo.List<LabReference>("reference", "", ct)).Select(r => r.Page).ToArray(), worker.Current);
+        new(true, await repo.Inventory(ct), (await repo.List<LabReference>("reference", "", ct)).Select(r => r.Page).ToArray(), worker.Current, translator.Enabled);
+
+    [HttpPost("translate"), RequestSizeLimit(4096)]
+    public async Task<IActionResult> Translate(TranslationRequest request, CancellationToken ct)
+    {
+        if (!translator.Enabled) return StatusCode(503, "Configure lab translation and ChatGPT first.");
+        if (!LabTranslator.Valid(request)) return BadRequest("Invalid translation settings.");
+        try { return Ok(await translator.Translate(request, ct)); }
+        catch (ArgumentException ex) { return BadRequest(ex.Message); }
+        catch (ChatGptRequestException ex) { return StatusCode(502, ex.Message); }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return StatusCode(504, "Translation timed out. Try one page."); }
+        catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or System.Text.Json.JsonException or KeyNotFoundException)
+        { return StatusCode(502, "Translation failed. Check ChatGPT access and retry one page."); }
+    }
 
     [HttpGet("page/{id:guid}/{index:int}")]
     public async Task<LabPreview> Page(Guid id, int index, CancellationToken ct)
