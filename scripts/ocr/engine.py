@@ -163,13 +163,29 @@ def group(lines, rtl, interiors=None):
     return ordered
 
 
+def is_effect(line, owner, language, width):
+    (x, y, w, h), text, confidence, poly = line
+    if owner is not None:
+        return False
+    letters = ''.join(c for c in text if c.isalpha())
+    if len(letters) > 14:
+        return False
+    if re.fullmatch(r'boom+|ba[d]+um|thud|wham|swoosh|whoosh|clang|clack|kapow|crash|bam|ドン+|ゴゴ+|ガタッ?', letters, re.I):
+        return True
+    kana = sum('\u3040' <= c <= '\u30ff' or '\uff66' <= c <= '\uff9f' for c in letters)
+    if language and language != 'ja' and kana and kana * 2 >= len(letters):
+        return True
+    # Stylized marks often decode as nonsense. Require weak recognition
+    # plus unusual geometry, not just a short word or a missing bubble.
+    angle = cv2.minAreaRect(poly.astype(np.float32))[2] % 90
+    return bool(confidence < .75 and (18 <= angle <= 72 or min(w, h) >= width * .075))
+
+
 def classify(text, confidence, count):
     if confidence < .75 or not text.strip():
         return "uncertain"
     if re.search(r'credits|scanlation|translated by|https?://', text, re.I):
         return "credits"
-    if len(text.strip()) <= 3 and count == 1:
-        return "effect"
     if text.startswith(('[', '【')) or len(text) > 150:
         return "narration"
     return "dialogue"
@@ -200,7 +216,7 @@ class Engine:
             chars = yaml.safe_load((ROOT / (rec + '.yml')).read_bytes())['PostProcess']['character_dict']
         self.alphabet = [""] + chars + [" "]
 
-    def extract(self, data, direction='auto'):
+    def extract(self, data, direction='auto', language=''):
         with Image.open(io.BytesIO(data)) as page:
             if page.width * page.height > 24000000:
                 raise ValueError("Page exceeds 24 megapixels")
@@ -226,4 +242,15 @@ class Engine:
             x,y,a,b = bounds
             text, score = recognize(self.rec, self.alphabet, image[y:y+b, x:x+a])
             lines[j] = (bounds, text, score, poly)
-        return dict(width=w, height=h, regions=[region(i,g,w,h,rtl) for i,g in enumerate(group(lines,rtl,owners),1)])
+        effects = {id(line) for line, owner in zip(lines, owners) if is_effect(line, owner, language, w)}
+        regions = []
+        for block in group(lines, rtl, owners):
+            # Do not suppress adjacent speech when a sound effect touches it.
+            for effect in (False, True):
+                subset = [line for line in block if (id(line) in effects) == effect]
+                if subset:
+                    item = region(len(regions)+1, subset, w, h, rtl)
+                    if effect:
+                        item['type'] = 'effect'
+                    regions.append(item)
+        return dict(width=w, height=h, regions=regions)

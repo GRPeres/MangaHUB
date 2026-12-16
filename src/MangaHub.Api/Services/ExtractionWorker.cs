@@ -139,6 +139,7 @@ public sealed class ExtractionWorker(IServiceScopeFactory scopes, IHttpClientFac
                 {
                     using var body = new ByteArrayContent(image.Bytes);
                     body.Headers.Add("Reading-Direction", direction);
+                    body.Headers.Add("Chapter-Language", item.Chapter.Language);
                     using var response = await client.PostAsync("http://mangahub-ocr:8094/" + item.Engine, body, ct);
                     if ((int)response.StatusCode == 429)
                     {

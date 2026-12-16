@@ -9,7 +9,7 @@ namespace MangaHub.Api.Repositories;
 public sealed class ExtractionRepository(MangaHubDbContext db, IConfiguration config)
 {
     private string Root => config["MangaHub:Extraction:CachePath"] ?? config["MangaHub:MangaDexCachePath"]!;
-    public const string Version = "ocr-2";
+    public const string Version = "ocr-3";
     public bool Enabled => config["MangaHub:Extraction:Token"]?.Length >= 32 &&
         !string.IsNullOrWhiteSpace(Root) && config.GetValue<bool>("MangaHub:Extraction:Enabled");
 

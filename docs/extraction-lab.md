@@ -1,8 +1,8 @@
 # Text extraction lab (dev only)
 
-Use **Operations > Test text extraction** as a real admin. This is a local CPU diagnostic,
-not a translator. No production reader calls, network model downloads at runtime,
-automatic chapter jobs, images in PostgreSQL, or calls to an LLM.
+Use **Operations > Test text extraction** as a real admin. OCR runs locally
+without LLM calls. Only the optional translation trials below use OpenAI.
+No production reader calls, runtime model downloads or images in PostgreSQL.
 
 ## TrueNAS staging
 
@@ -86,6 +86,12 @@ Images over 16 MiB or 24 megapixels are rejected. Host memory pressure pauses
 new work. Ordinary results expire on startup or a new run after 30 days;
 references survive. Bump ExtractionRepository.Version when changing inference
 or pinned artifacts. A page hash change invalidates that page's results.
+
+Blue outlines indicate likely sound effects. The classifier uses bubble
+boundaries, kana outside Japanese chapters, known sound words and unusual
+geometry with low OCR confidence. This is a heuristic, not a guarantee.
+Effects are omitted from translation and do not trigger hybrid image uploads.
+If another region requires an image, artwork is still visible on the full page.
 
 ## Optional translation trials (dev only)
 

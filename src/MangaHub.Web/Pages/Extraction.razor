@@ -116,7 +116,7 @@
                 <label><input type="checkbox" @bind="translationMode"/> Translation preview</label>
                 @if (translationMode)
                 {
-                    <span>@samples.Count / @regions.Count samples</span>
+                    <span>@samples.Count samples · @regions.Count(r=>r.Type=="effect") effects preserved</span>
                     <MudButton Size="Size.Small" StartIcon="@Icons.Material.Filled.ZoomIn" OnClick="FitText" Disabled="@(showOriginal || samples.Count==0)">Fit text</MudButton>
                     <label><input type="checkbox" @bind="showOriginal"/> Show original</label>
                 }
@@ -179,7 +179,7 @@
                                 </button>
                                 continue;
                             }
-                            <button class="box @(boxes?"outlined":"") @(marked.Contains(r.Id)?"wrong":r.Confidence is null or <.75?"unsure":"") @(selected==r.Id?"selected":"")"
+                            <button class="box @(boxes?"outlined":"") @(marked.Contains(r.Id)?"wrong":r.Type=="effect"?"effect":r.Confidence is null or <.75?"unsure":"") @(selected==r.Id?"selected":"")"
                                 style="@Position(r)" @onclick="()=>selected=r.Id" aria-label="@($"Region {r.ReadingOrder}")">
                                 @if (numbers) { <b>@r.ReadingOrder</b> }
                                 @if (bubbles) { <span>@r.Text</span> }

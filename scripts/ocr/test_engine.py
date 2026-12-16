@@ -1,10 +1,24 @@
 import unittest
 import numpy as np
-from engine import group, region, classify, bubble_ids, join_words
+from engine import group, region, classify, bubble_ids, join_words, is_effect
 from server import Worker
 
 
 class LabTests(unittest.TestCase):
+    def test_preserve_artwork_not_short_speech(self):
+        poly = np.array([[0,0],[144,0],[144,93],[0,93]])
+        line = ((419,745,144,93), '5m', .16, poly)
+        self.assertTrue(is_effect(line, None, 'en', 836))
+        self.assertFalse(is_effect(line, (False, 1), 'en', 836))
+        for word in ('No!', 'OK', 'Awah!'):
+            self.assertFalse(is_effect((line[0], word, .96, poly), None, 'en', 836))
+            self.assertEqual(classify(word, .96, 1), 'dialogue')
+        kana = (line[0], 'ザワザワ', .95, poly)
+        self.assertTrue(is_effect(kana, None, 'en', 836))
+        self.assertFalse(is_effect(kana, None, 'ja', 836))
+        rotated = np.array([[0,0],[20,20],[15,25],[-5,5]])
+        self.assertTrue(is_effect(((0,0,25,25), '?', .4, rotated), None, 'en', 836))
+
     def test_adjacent_bubbles_keep_separate_lines(self):
         for background in (0,255):
             image = np.full((400,400,3),background,np.uint8)

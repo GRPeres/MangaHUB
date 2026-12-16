@@ -25,6 +25,17 @@ public sealed class ExtractionTests
     }
 
     [Fact]
+    public void EffectsDoNotReachTranslationOrTriggerHybridImageUpload()
+    {
+        var effect = Line(1,.1,"5m") with { Type="effect", Confidence=.16 };
+        var speech = Line(2,.4,"Awah!") with { Confidence=.95 };
+        var lines = LabTranslator.TranslationRegions([effect, speech]);
+        Assert.Equal(speech, Assert.Single(lines));
+        Assert.False(LabTranslator.IncludeImage("hybrid", lines));
+        Assert.Empty(LabTranslator.TranslationRegions([effect]));
+    }
+
+    [Fact]
     public void LabTranslationControlsImageDisclosureAndBatchSize()
     {
         var line = Line(1,.1,"Hi");

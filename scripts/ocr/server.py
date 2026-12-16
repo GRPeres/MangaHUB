@@ -20,9 +20,9 @@ def serve_model(pipe, name):
     from engine import Engine
     model = Engine(name)
     while pipe.poll(120):
-        data, direction = pipe.recv()
+        data, direction, language = pipe.recv()
         try:
-            pipe.send(model.extract(data, direction))
+            pipe.send(model.extract(data, direction, language))
         except (ValueError, OSError):
             pipe.send(None)
 
@@ -38,7 +38,7 @@ class Worker:
             self.pipe.close()
             self.process = None
 
-    def run(self, data, direction, name):
+    def run(self, data, direction, name, language=''):
         start = time.monotonic()
         cold = not self.process or not self.process.is_alive() or name != self.name
         if cold:
@@ -49,7 +49,7 @@ class Worker:
             self.process.start()
             child.close()
         try:
-            self.pipe.send((data, direction))
+            self.pipe.send((data, direction, language))
             if not self.pipe.poll(59):
                 self.stop()
                 return 504, "OCR exceeded the page timeout"
@@ -78,7 +78,7 @@ class Handler(BaseHTTPRequestHandler):
         if pressure():
             worker.stop()
             return self.send_error(429)
-        code, result = worker.run(data, direction, name)
+        code, result = worker.run(data, direction, name, self.headers.get('Chapter-Language',''))
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
         self.end_headers()

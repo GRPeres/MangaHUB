@@ -26,6 +26,7 @@ input {accent-color:var(--mud-palette-primary);min-width:0}
 .box {position:absolute;color:white;display:grid;place-items:center;background:transparent;--tone:#097747}
 .box.outlined {outline:2px solid var(--tone)}
 .box.unsure {--tone:#a65d00}
+.box.effect {--tone:#0866ba}
 .box.wrong {--tone:#c0182f}
 .box b,.box small {position:absolute;top:0;left:0;background:var(--tone);font-size:.75rem;padding:0 .18rem;z-index:1}
 .box small {left:auto;right:0;top:auto;bottom:0}
