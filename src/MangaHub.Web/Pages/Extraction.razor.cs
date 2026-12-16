@@ -1,5 +1,6 @@
 using MangaHub.Core.Dto;
 using Microsoft.AspNetCore.Components;
+using Microsoft.JSInterop;
 
 namespace MangaHub.Web.Pages;
 
@@ -19,6 +20,41 @@ public partial class Extraction
     private readonly CancellationTokenSource lifetime = new();
     private List<LabRegion> regions = [];
     private readonly HashSet<int> marked = [];
+    private readonly Dictionary<int, string> samples = [];
+    private bool translationMode, showOriginal;
+    private LabRegion? expanded;
+    private ElementReference pageElement;
+    private IJSObjectReference? layout;
+
+    private void UpdateSample(int id, ChangeEventArgs e)
+    {
+        var text = e.Value?.ToString() ?? "";
+        if (string.IsNullOrWhiteSpace(text)) samples.Remove(id);
+        else samples[id] = text;
+    }
+
+    private void Pick(LabRegion region)
+    {
+        selected = region.Id;
+        if (translationMode && !showOriginal && samples.ContainsKey(selected)) expanded = region;
+    }
+
+    private void CloseSample() => expanded = null;
+
+    private async Task FitText()
+    {
+        if (layout != null) zoom = await layout.InvokeAsync<int>("fitZoom", pageElement, zoom);
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (translationMode && !showOriginal && preview != null && samples.Count > 0)
+        {
+            layout ??= await JS.InvokeAsync<IJSObjectReference>("import", "./extraction-preview.js");
+            await layout.InvokeVoidAsync("fit", pageElement);
+        }
+        else if (layout != null) await layout.InvokeVoidAsync("stop");
+    }
     private static readonly string[] Axes = ["Left", "Top", "Width", "Height"];
     private bool Busy => run?.State is "Running" or "Queued" or "Waiting for memory";
     private bool Locked => Busy || dirty || loading || engine == "" || preview == null;
@@ -111,6 +147,8 @@ public partial class Extraction
     private void SetRegions(LabRegion[] source, bool reference)
     {
         referenceView = reference;
+        expanded = null;
+        samples.Clear();
         regions = [.. source.OrderBy(r => r.ReadingOrder)];
         marked.Clear();
         selected = 0;
@@ -138,7 +176,7 @@ public partial class Extraction
         bounds[axis] = Math.Clamp(Convert.ToDouble(e.Value) / 1000, axis < 2 ? 0 : .001, Math.Max(.001, limit));
         Change(current with { Bounds = bounds, Polygons = null });
     }
-    private void Drop(LabRegion r) { regions.Remove(r); selected = 0; Reorder(); }
+    private void Drop(LabRegion r) { regions.Remove(r); samples.Remove(r.Id); selected = 0; Reorder(); }
     private void Move(LabRegion r, int direction)
     {
         var i = regions.IndexOf(r);
@@ -171,5 +209,13 @@ public partial class Extraction
         if (preview?.Page == page) { preview = preview with { Reference = null }; Reset(); }
         delete = null;
     }
-    public void Dispose() => lifetime.Cancel();
+    public async ValueTask DisposeAsync()
+    {
+        lifetime.Cancel();
+        if (layout != null)
+        {
+            await layout.InvokeVoidAsync("stop");
+            await layout.DisposeAsync();
+        }
+    }
 }

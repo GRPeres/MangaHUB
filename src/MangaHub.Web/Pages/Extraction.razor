@@ -1,7 +1,8 @@
 @page "/admin/text-extraction"
 @using MangaHub.Core.Dto
 @using MangaHub.Web.API.Services
-@implements IDisposable
+@implements IAsyncDisposable
+@inject IJSRuntime JS
 @inject AuthSessionService Auth
 @inject ExtractionApiService Api
 
@@ -109,18 +110,38 @@
                 @if (preview.Reference != null) { <MudButton Disabled="@dirty" OnClick="ReadReference">Reviewed reference</MudButton> }
             </div>
             <div class="toolbar">
+                <label><input type="checkbox" @bind="translationMode"/> Translation preview</label>
+                @if (translationMode)
+                {
+                    <span>@samples.Count / @regions.Count samples</span>
+                    <MudButton Size="Size.Small" StartIcon="@Icons.Material.Filled.ZoomIn" OnClick="FitText" Disabled="@(showOriginal || samples.Count==0)">Fit text</MudButton>
+                    <label><input type="checkbox" @bind="showOriginal"/> Show original</label>
+                }
+                else
+                {
                 <label><input type="checkbox" @bind="boxes"/> Outlines</label>
                 <label><input type="checkbox" @bind="numbers"/> Order</label>
                 <label><input type="checkbox" @bind="confidence"/> Confidence</label>
                 <label><input type="checkbox" @bind="bubbles"/> Bubble text</label>
-                <label>Zoom <input type="range" min="100" max="300" step="25" @bind="zoom"/></label>
+                }
+                <label>Zoom <input type="range" min="100" max="300" step="25" @bind="zoom"/> @zoom%</label>
             </div>
             <div class="workspace">
                 <div class="scroll canvas">
-                    <div class="page" style="@($"width:{zoom}%")">
+                    <div class="page" @key="preview.Page" @ref="pageElement" style="@($"width:{zoom}%")">
                         <img src="@preview.Image" alt="Cached chapter page"/>
                         @foreach (var r in regions)
                         {
+                            @if (translationMode)
+                            {
+                                <button class="box sample" style="@Position(r)" @onclick="()=>Pick(r)" aria-label="@($"Region {r.ReadingOrder}")">
+                                    @if (!showOriginal && samples.TryGetValue(r.Id,out var sample))
+                                    {
+                                        <span class="translation" dir="auto">@sample</span>
+                                    }
+                                </button>
+                                continue;
+                            }
                             <button class="box @(boxes?"outlined":"") @(marked.Contains(r.Id)?"wrong":r.Confidence is null or <.75?"unsure":"") @(selected==r.Id?"selected":"")"
                                 style="@Position(r)" @onclick="()=>selected=r.Id" aria-label="@($"Region {r.ReadingOrder}")">
                                 @if (numbers) { <b>@r.ReadingOrder</b> }
@@ -132,18 +153,25 @@
                 </div>
                 <aside>
                     <header><h2>@(referenceView?"Reference":"Regions") (@regions.Count)</h2>
-                        <MudIconButton Icon="@Icons.Material.Filled.Add" OnClick="Add" aria-label="Add region"/>
+                        @if (!translationMode) { <MudIconButton Icon="@Icons.Material.Filled.Add" OnClick="Add" aria-label="Add region"/> }
                     </header>
                     @if (regions.Count==0) { <p>@(referenceView || Results.Any(x=>x.Engine==engine)?"No text detected.":"Not extracted yet.")</p> }
                     <div class="regions">
                         @foreach (var r in regions.OrderBy(r=>r.ReadingOrder))
                         {
                             <button class="line @(selected==r.Id?"selected":"")" @onclick="()=>selected=r.Id">
-                                <strong>@r.ReadingOrder · @r.Type</strong> @r.Confidence?.ToString("P0")<br/>@r.Text
+                                <strong>@r.ReadingOrder · @r.Type</strong> @r.Confidence?.ToString("P0")<br/>@(translationMode ? samples.GetValueOrDefault(r.Id,r.Text) : r.Text)
                             </button>
                         }
                     </div>
-                    @if (regions.FirstOrDefault(r=>r.Id==selected) is {} edit)
+                    @if (translationMode && regions.FirstOrDefault(r=>r.Id==selected) is {} active)
+                    {
+                        <label @key="active.Id">Sample translation · @active.ReadingOrder (temporary)
+                            <textarea maxlength="1200" value="@samples.GetValueOrDefault(active.Id)" @oninput="e=>UpdateSample(active.Id,e)" aria-label="Sample translation"></textarea>
+                        </label>
+                        <p>@active.Text</p>
+                    }
+                    else if (regions.FirstOrDefault(r=>r.Id==selected) is {} edit)
                     {
                         <details open @key="edit.Id">
                             <summary>Edit region @edit.ReadingOrder</summary>
@@ -163,12 +191,26 @@
                             }
                         </details>
                     }
+                    @if (!translationMode)
+                    {
                     <div class="toolbar">
                         <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(Busy || loading || (!dirty && !Results.Any(x=>x.Engine==engine)))" OnClick="Save">Save reviewed page</MudButton>
                         @if(dirty) { <MudButton OnClick="Reset">Discard edits</MudButton> }
                     </div>
+                    }
                 </aside>
             </div>
+            @if (translationMode && !showOriginal && expanded is {} chosen && samples.TryGetValue(chosen.Id,out var full))
+            {
+                <div class="translation-shade" @onclick="CloseSample">
+                    <section role="dialog" aria-label="Translation" @onclick:stopPropagation>
+                        <header><strong>Region @chosen.ReadingOrder</strong><MudIconButton Icon="@Icons.Material.Filled.Close" OnClick="CloseSample" aria-label="Close translation"/></header>
+                        <p dir="auto">@full</p>
+                        <hr/>
+                        <p dir="auto">@chosen.Text</p>
+                    </section>
+                </div>
+            }
         }
     }
 </div>

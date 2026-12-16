@@ -37,6 +37,16 @@ checks actual file presence; an unavailable mount may hide entries. Do not run
 maintenance jobs to import missing files. Keep the staging database volume to
 preserve reviewed references.
 
+## Translation preview
+
+Select a region in the lab's Translation preview and enter a temporary sample
+translation. This exercises layout only: no provider call, saved translation
+or change to OCR scoring. Samples reset when the page or region set changes.
+Fit text chooses the smallest 25% zoom step that minimizes size fallbacks up
+to 300%. Tap a translation or ellipsis to compare the full text with the
+original. Textured backgrounds, overlaps and regions too small for 12px
+lettering use the tap view instead of painting over the original.
+
 ## Evaluation
 
 1. Expand the chapter selector. Inspect detected languages and variants. Only

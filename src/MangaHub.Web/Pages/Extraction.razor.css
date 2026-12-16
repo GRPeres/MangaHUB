@@ -31,6 +31,16 @@ input {accent-color:var(--mud-palette-primary);min-width:0}
 .box small {left:auto;right:0;top:auto;bottom:0}
 .box span {position:absolute;inset:0;display:grid;align-content:safe center;overflow:auto;color:black;background:white;border-radius:4px;font-size:.9rem;white-space:pre-line;overflow-wrap:anywhere}
 .box.selected {box-shadow:0 0 0 5px #7555fc;z-index:2}
+.box .translation {font:600 14px/1.08 "Segoe UI",sans-serif;letter-spacing:0;padding:1px;text-align:center;text-wrap:balance;overflow-wrap:normal;overflow:hidden;white-space:normal}
+.box .translation.dark {background:#101010;color:white}
+.sample.compact .translation {visibility:hidden}
+.sample.compact::after {content:"…";position:absolute;top:0;right:0;display:grid;align-content:center;width:24px;height:24px;color:white;background:#6435bd;border-radius:50%;border:1px solid white;font-weight:700;line-height:1}
+.sample.compact {z-index:1}
+.translation-shade {position:fixed;inset:0;z-index:1500;background:#0008;display:grid;place-items:center}
+.translation-shade section {width:min(90%,26rem);background:var(--mud-palette-surface);border-radius:8px;padding:1rem;overflow:auto;max-height:80dvh;overflow-wrap:anywhere}
+.translation-shade p {white-space:pre-line;font-size:1.1rem}
+.translation-shade hr {border-top:1px solid var(--mud-palette-divider);margin:1rem 0}
+.translation-shade p:last-child {font-size:.95rem;color:var(--mud-palette-text-secondary)}
 aside {display:grid;gap:.8rem}
 .regions {overflow:auto;max-height:34dvh}
 .line {display:block;text-align:left;color:inherit;padding:.65rem;width:100%;border-bottom:1px solid var(--mud-palette-divider);overflow-wrap:anywhere;white-space:pre-line}
