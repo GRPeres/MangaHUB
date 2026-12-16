@@ -16,11 +16,13 @@ public sealed class RecommendationsController(CurrentUserService currentUsers, M
 {
     [HttpGet]
     public async Task<IActionResult> Get(bool discover = false, bool readableOnly = true, Guid? basedOn = null,
-        string? genres = null, bool forReaders = false, bool compareVectors = false, CancellationToken cancellationToken = default)
+        string? genres = null, bool forReaders = false, bool compareVectors = false, CancellationToken cancellationToken = default,
+        bool rankingLab = false)
     {
         var user = await currentUsers.GetCurrentUserAsync(Request, cancellationToken);
         if (user is null) return Unauthorized();
-        if ((discover || forReaders || compareVectors) && !CurrentUserService.IsAdmin(user)) return StatusCode(403);
+        if ((discover || forReaders || compareVectors || rankingLab) && !CurrentUserService.IsAdmin(user)) return StatusCode(403);
+        if (rankingLab && (discover || forReaders || compareVectors)) return BadRequest();
         if (compareVectors && (discover || basedOn is null)) return BadRequest("Select a catalog title to compare Shelf rankings.");
         if (forReaders && (!discover || basedOn is not null)) return BadRequest("Shared reader tastes are a separate discovery mode.");
         if (genres?.Length > 1000) return BadRequest("Genre filter is too long.");
@@ -118,6 +120,12 @@ public sealed class RecommendationsController(CurrentUserService currentUsers, M
             }
         }
 
+        if (rankingLab)
+        {
+            Response.Headers.CacheControl = "private, no-store";
+            return Ok(new RankingSnapshot(user.Id, candidates.ToArray(),
+                titles.ToDictionary(pair => pair.Key, pair => pair.Value.CoverUrl)));
+        }
         var ranked = MangaRecommendations.Rank(discover ? RecommendationScope.CatalogDiscovery : RecommendationScope.Shelf,
             candidates, history, discover ? 12 : 6, readableOnly: !discover && readableOnly, filters: filters);
         RecommendationPick ToPick(MangaRecommendation result) => new(titles[result.Candidate.Key],

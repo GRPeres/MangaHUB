@@ -19,13 +19,15 @@ public partial class AdminSectionNav
         new("catalog", "Catalog", Icons.Material.Filled.Inventory2, Count: _catalogCount, IsPrimary: true),
         new("issues", "Issues", Icons.Material.Filled.ReportProblem, Color.Error, IsPrimary: true, Count: _openIssueCount),
         new("operations", "Operations", Icons.Material.Filled.SettingsSuggest),
-        new("archive", "Archive", Icons.Material.Filled.Archive)
+        new("archive", "Archive", Icons.Material.Filled.Archive),
+        new("rankings", "Rankings", Icons.Material.Filled.Leaderboard)
     ];
 
     private string ActiveSection => CurrentRoute switch
     {
         "operations" or "admin/operations" => "operations",
         "archive" or "admin/archive" => "archive",
+        "admin/rankings" => "rankings",
         "issues" or "admin/issues" => "issues",
         _ => "catalog"
     };

@@ -1,0 +1,71 @@
+.layout, .controls, .seeds {
+    display: grid;
+    gap: 1rem;
+    align-items: start;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.controls {
+    grid-template-columns: minmax(0, 1fr) auto auto auto;
+    align-items: center;
+}
+.line, .result, .pick, .seeds button {
+    display: flex;
+    gap: .5rem;
+    align-items: center;
+    min-width: 0;
+}
+.line {
+    justify-content: space-between;
+    flex-wrap: wrap;
+}
+section, .seeds button {
+    padding: 1rem;
+    border: 1px solid var(--mud-palette-divider);
+    border-radius: 8px;
+    background: var(--mud-palette-surface);
+    min-width: 0;
+}
+.seeds { grid-template-columns: repeat(auto-fit, minmax(min(260px,100%), 1fr)); }
+.seeds button {
+    text-align: left;
+    color: inherit;
+    cursor: pointer;
+    padding: .65rem;
+    align-self: stretch;
+}
+.seeds button:hover { border-color: var(--mud-palette-primary); }
+.seeds .cover { width: 72px; }
+.cover {
+    width: 52px;
+    aspect-ratio: 2/3;
+    flex-shrink: 0;
+    display: grid;
+    place-items: center;
+    background: var(--mud-palette-background);
+    border-radius: 5px;
+    overflow: hidden;
+}
+.cover img { width: 100%; height: 100%; object-fit: cover; min-height: 0; }
+.pick, .result {
+    border-top: 1px solid var(--mud-palette-divider);
+    padding: .6rem 0;
+}
+.pick span, .result span, .seeds span { flex: 1; overflow-wrap: anywhere; min-width: 0; }
+label { display: block; margin-top: .8rem; }
+input { width: 100%; accent-color: var(--mud-palette-primary); cursor: pointer; height: 24px; }
+.bar { display: flex; margin-top: .7rem; height: 6px; border-radius: 4px; background: var(--mud-palette-success); overflow: hidden; }
+.bar i { background: var(--mud-palette-primary); }
+.bar b { background: var(--mud-palette-info); }
+strong { color: var(--mud-palette-primary); }
+p, small, .controls > span {
+    display: block;
+    font-size: .85rem;
+    color: var(--mud-palette-text-secondary);
+}
+p { margin: .7rem 0; }
+small { margin-top: .25rem; }
+@media (max-width: 1000px) {
+    .layout, .controls { grid-template-columns: minmax(0, 1fr); gap: .7rem; }
+    section { padding: .85rem; }
+    .pick { gap: .15rem; }
+}

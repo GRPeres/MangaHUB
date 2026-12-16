@@ -1,0 +1,145 @@
+@page "/admin/rankings"
+@inject AuthSessionService Auth
+@inject CatalogApiService Catalog
+@inject IJSRuntime JS
+
+<PageTitle>Shelf rankings</PageTitle>
+@if (loading)
+{
+    <MudProgressCircular Indeterminate="true" aria-label="Loading rankings" />
+}
+else if (!admin)
+{
+    <MudAlert Severity="Severity.Error">Administrator access required.</MudAlert>
+}
+else
+{
+    <MudStack Spacing="3">
+        <AdminSectionNav />
+        <div class="line">
+            <MudText Typo="Typo.h2">Shelf rankings</MudText>
+            <MudTooltip Text="Refresh catalog">
+                <MudIconButton Icon="@Icons.Material.Filled.Refresh" aria-label="Refresh catalog" OnClick="Load" />
+            </MudTooltip>
+        </div>
+        @if (snapshot is not null)
+        {
+            <div class="controls">
+                <MudAutocomplete T="RecommendationCandidate" Label="Based on a title" Value="seed" ValueChanged="Choose"
+                    SearchFunc="FindSeed" ToStringFunc="@(x => x?.Title ?? "")" Clearable="true" Variant="Variant.Outlined" />
+                <MudSwitch T="bool" Color="Color.Primary" @bind-Value="readable" @bind-Value:after="Rebuild">Readable only</MudSwitch>
+                <MudSwitch T="bool" Color="Color.Primary" @bind-Value="includeOwned" @bind-Value:after="Rebuild">Include on-shelf titles</MudSwitch>
+                <span>@snapshot.Titles.Count(t => t.Features.SynopsisVector != null) / @snapshot.Titles.Length with vectors</span>
+            </div>
+            @if (seed is not null)
+            {
+                <div class="layout">
+                    <section>
+                        <div class="line">
+                            <MudText Typo="Typo.h6">Trial weights</MudText>
+                            <MudButton OnClick="@(() => SetMix(new()))">Reset</MudButton>
+                        </div>
+                        @Slider("Similarity", mix.Taste, v => SetMix(mix with { Taste = v, Popularity = Math.Min(100-v, mix.Popularity) }))
+                        @Slider("Popularity", mix.Popularity, v => SetMix(mix with { Popularity = v, Taste = Math.Min(100-v, mix.Taste) }))
+                        <div class="line"><span>Readability</span><strong>@mix.Readability%</strong></div>
+                        <div class="bar"><i style="width:@(mix.Taste)%"></i><b style="width:@(mix.Popularity)%"></b></div>
+                        <MudDivider Class="my-4" />
+                        @Slider("Vectors in similarity", mix.Vector, v => SetMix(mix with { Vector = v }))
+                        <div class="line"><span>Metadata</span><strong>@(100-mix.Vector)%</strong></div>
+                        @if (seed.Features.SynopsisVector is null)
+                        {
+                            <p>No vector for this title. Similarity uses metadata only.</p>
+                        }
+                        <MudButton Class="mt-3" Variant="Variant.Outlined" Color="Color.Primary" OnClick="@(() => SetMix(new(Vector: 0)))">Without vectors</MudButton>
+                        <p>Preview only. Live rankings stay unchanged.</p>
+                    </section>
+                    <section>
+                        <div class="line">
+                            <MudText Typo="Typo.h6">Your ideal order</MudText>
+                            <strong>@picks.Count / 6</strong>
+                        </div>
+                        <div class="my-3">
+                            <MudAutocomplete @key="pickerVersion" T="RecommendationCandidate" Label="Add a recommendation"
+                                SearchFunc="FindPick" ToStringFunc="@(x => x?.Title ?? "")" ValueChanged="Add"
+                                Disabled="@(picks.Count >= 6)" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                        </div>
+                        @foreach (var key in picks)
+                        {
+                            var pos = picks.IndexOf(key);
+                            <div class="pick" @key="key">
+                                <strong>@(pos+1)</strong>
+                                <span>@lookup[key].Title
+                                    @if (!eligible.Contains(key)) { <small>Outside trial filters</small> }
+                                </span>
+                                <MudIconButton Icon="@Icons.Material.Filled.KeyboardArrowUp" Size="Size.Small" Disabled="@(pos == 0)" aria-label="Move up" title="Move up" OnClick="@(() => Move(pos,-1))" />
+                                <MudIconButton Icon="@Icons.Material.Filled.KeyboardArrowDown" Size="Size.Small" Disabled="@(pos == picks.Count-1)" aria-label="Move down" title="Move down" OnClick="@(() => Move(pos,1))" />
+                                <MudIconButton Icon="@Icons.Material.Filled.Close" Size="Size.Small" aria-label="Remove pick" title="Remove pick" OnClick="@(() => Remove(key))" />
+                            </div>
+                        }
+                        <p>Saved on this device for this title. Agreement uses nDCG@6, giving earlier picks more weight.</p>
+                        <MudButton Color="Color.Primary" Variant="Variant.Filled" Disabled="@(picks.Count == 0 || fitting)" OnClick="Fit" StartIcon="@Icons.Material.Filled.Tune">@(fitting ? "Testing..." : "Find best fit")</MudButton>
+                        @if (fitMessage != null) { <p role="status">@fitMessage</p> }
+                    </section>
+                    @Ranking("Live weights", live, new())
+                    @Ranking("Trial weights", trial, mix)
+                </div>
+            }
+            else
+            {
+                <MudText Typo="Typo.h6">Reference titles</MudText>
+                <div class="seeds">
+                    @foreach (var item in titles.OrderByDescending(t => saved.ContainsKey(t.Key)).ThenByDescending(t => t.OnShelf).Take(12))
+                    {
+                        <button @onclick="@(() => Choose(item))">@Cover(item)<span>@item.Title
+                            @if (saved.TryGetValue(item.Key, out var list)) { <small>@list.Count hand picks</small> }
+                        </span></button>
+                    }
+                </div>
+            }
+        }
+        @if (error != null) { <MudAlert Severity="Severity.Warning">@error</MudAlert> }
+    </MudStack>
+}
+
+@code {
+    private RenderFragment Slider(string label, int value, Action<int> change) => @<label>
+        <span class="line">@label <strong>@value%</strong></span>
+        <input type="range" min="0" max="100" value="@value" aria-label="@label"
+               @oninput="@(e => change(int.Parse(e.Value!.ToString()!)))" />
+    </label>;
+
+    private RenderFragment Cover(RecommendationCandidate item) => @<div class="cover">
+        @if (!string.IsNullOrWhiteSpace(snapshot!.Covers[item.Key]))
+        {
+            <img src="@snapshot.Covers[item.Key]" alt="" loading="lazy" referrerpolicy="no-referrer" />
+        }
+        else { <MudIcon Icon="@Icons.Material.Filled.MenuBook" /> }
+    </div>;
+
+    private RenderFragment Ranking(string heading, MangaRecommendation[] rows, RankingMix weights) => @<section>
+        <div class="line">
+            <MudText Typo="Typo.h6">@heading</MudText>
+            @if (picks.Count > 0)
+            {
+                <strong>@Agreement(rows).ToString("P1") agreement</strong>
+            }
+        </div>
+        <p>@weights.Taste% similarity · @weights.Popularity% popularity · @weights.Readability% readability · @weights.Vector% vectors within similarity</p>
+        @if (rows.Length == 0) { <p>No matches for these filters.</p> }
+        @foreach (var row in rows)
+        {
+            var item = row.Candidate;
+            var index = picks.IndexOf(item.Key);
+            <div class="result" @key="item.Key">
+                <b>@(Array.IndexOf(rows,row)+1)</b>
+                @Cover(item)
+                <span>@item.Title
+                    <small>@row.Score.ToString("P1") score · @(seed!.Features.SynopsisVector != null && item.Features.SynopsisVector != null && weights.Vector > 0 ? weights.Vector == 100 ? "Vector" : "Vector + metadata" : "Metadata")</small>
+                    @if (index >= 0) { <strong>Your #@(index+1)</strong> }
+                </span>
+                <MudIconButton Icon="@(index >= 0 ? Icons.Material.Filled.Check : Icons.Material.Filled.Add)" Color="Color.Primary"
+                   Disabled="@(index >= 0 || picks.Count == 6)" title="Add to ideal order" aria-label="Add to ideal order" OnClick="@(() => Add(item))" />
+            </div>
+        }
+    </section>;
+}

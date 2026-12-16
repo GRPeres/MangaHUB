@@ -11,6 +11,9 @@ public sealed class CatalogApiService(ApiHttpClient api, AppRefreshService refre
         api.GetAsync<RecommendationResponse>($"/api/recommendations?discover={discover}&readableOnly={readableOnly}&forReaders={forReaders}&compareVectors={compareVectors}&genres={Uri.EscapeDataString(genres)}"
             + (basedOn.HasValue ? $"&basedOn={basedOn:D}" : ""), cancellationToken);
 
+    public Task<MangaHub.Core.Services.RankingSnapshot?> GetRankingSnapshotAsync() =>
+        api.GetAsync<MangaHub.Core.Services.RankingSnapshot>("/api/recommendations?rankingLab=true");
+
     public sealed record DiscoveryAvailability(string? Language, bool Performed);
 
     public Task<DiscoveryAvailability?> CheckDiscoveryAvailabilityAsync(Guid id, bool forReaders, CancellationToken cancellationToken) =>

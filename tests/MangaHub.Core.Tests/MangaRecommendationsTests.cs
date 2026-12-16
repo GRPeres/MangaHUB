@@ -8,6 +8,28 @@ public sealed class MangaRecommendationsTests
     private static readonly RecommendationFeatures Favorite = new(["Creator"], ["Fantasy"], ["Adventure"], CatalogMediaFormat.Manga);
 
     [Fact]
+    public void RankingTrialStartsAtLiveAndCanFitAnOrderedReferenceWithoutChangingIt()
+    {
+        var seed = new RecommendationCandidate("seed", "Seed", Favorite, true);
+        RecommendationCandidate[] pool = [
+            seed, new("a", "A", Favorite, true, Popularity: 10),
+            new("b", "B", Favorite, true, Popularity: 1, Availability: RecommendationAvailability.PreferredLanguage),
+            new("c", "C", Favorite, true, OnShelf: true)
+        ];
+        var lab = new RankingExperiment(seed, pool, false);
+        var live = MangaRecommendations.Rank(RecommendationScope.Shelf, pool, [], 6,
+            filters: new(new(seed.Key, seed.Title, Favorite)));
+        Assert.Equal(live.ToArray(), lab.Rank(new()));
+        string[] expected = ["b", "a"];
+        Assert.True(RankingExperiment.Agreement(live.Select(r => r.Candidate.Key), expected) < 1);
+        var best = lab.BestFit(expected, new());
+        Assert.Equal(1, RankingExperiment.Agreement(lab.Rank(best).Select(r => r.Candidate.Key), expected));
+        Assert.Equal(live.ToArray(), lab.Rank(new()));
+        Assert.Equal("b", Assert.Single(new RankingExperiment(seed, pool, true).Rank(new())).Candidate.Key);
+        Assert.Throws<ArgumentOutOfRangeException>(() => lab.Rank(new(90, 20)));
+    }
+
+    [Fact]
     public void SemanticSeedMatchCanCrossGenresButCannotBypassExplicitGenreFilter()
     {
         var vector = new float[MangaEmbedding.Dimensions];
@@ -21,6 +43,9 @@ public sealed class MangaRecommendationsTests
         ];
         var matches = MangaRecommendations.Rank(RecommendationScope.Shelf, candidates, [], 6, filters: new(seed));
         Assert.Equal("semantic", Assert.Single(matches).Candidate.Key);
+        var lab = new RankingExperiment(new(seed.Key, seed.Title, seed.Features, true), candidates, false);
+        Assert.Empty(lab.Rank(new(Vector: 0)));
+        Assert.Equal("semantic", Assert.Single(lab.Rank(new())).Candidate.Key);
         Assert.Empty(MangaRecommendations.Rank(RecommendationScope.Shelf, candidates, [], 6,
             filters: new(seed, ["Fantasy"])));
     }
