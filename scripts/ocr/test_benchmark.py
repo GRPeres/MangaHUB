@@ -3,6 +3,31 @@ from benchmark import assess, build_panel, gate, similarity, summary
 
 
 class BenchmarkTests(unittest.TestCase):
+    def test_dialogue_selection_ignores_repeats_and_credits(self):
+        chapters = [dict(language='en', engines=['small'], series=i, pages=20, id=str(i),
+                         quality='original', archived=False) for i in range(4)]
+        seen = []
+        def probe(chapter, index):
+            seen.append((chapter, index))
+            texts = ['A distinct sentence ' + str(i) for i in range(5)]
+            if len(seen) == 1:
+                texts += texts[:1] * 8
+            if len(seen) == 2:
+                texts.append('Translated by team')
+            return dict(output=dict(regions=[dict(type='dialogue', text=t) for t in texts]))
+        panel = build_panel(chapters, 'en', 'small', 2, probe)
+        self.assertEqual(4, len(seen))
+        self.assertTrue(all(4 <= index < 16 for _, index in seen))
+        self.assertEqual(seen[2:], [(p['chapter'], p['index']) for p in panel])
+        self.assertEqual(2, len({p['chapter'] for p in panel}))
+        seen.clear()
+        def blank(chapter, index):
+            seen.append((chapter, index))
+            return dict(output=dict(regions=[]))
+        with self.assertRaisesRegex(ValueError, 'sampling limit'):
+            build_panel(chapters, 'en', 'small', 1, blank)
+        self.assertEqual(6, len(seen))
+
     def test_gate_does_not_pass_without_evidence(self):
         self.assertTrue(gate([], 'en', 'small'))
         sample = dict(language='en', engine='small', quality='original', pages=30,

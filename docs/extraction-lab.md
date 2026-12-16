@@ -160,6 +160,19 @@ matches at 0.5. Unmatched or merged effects may evade this measure. Missing
 measurements or failed checks return nonzero. A pass is a regression check
 on this sample, not a guarantee about unseen pages or translation fidelity.
 
+Keep the random OCR panel as a regression test. For a separate dialogue sample:
+
+```powershell
+.\scripts\ocr\benchmark.ps1 --panel dialogue-en --dialogue
+```
+
+The first run probes interior pages locally (two per chapter at most, six times
+the panel size overall). It requires four distinct dialogue regions with at least
+three letters each, covering at least 60% of eligible regions, and 60 letters overall, with each region contributing up to
+60. It rejects common English credit markers. This favors OCR-readable dialogue,
+not representative detection accuracy. Keep both flags for reruns; existing panels
+reuse their pinned pages. Use a different name for a new sample.
+
 For optional live tests, review the pinned pages first and add independent
 translations to the panel's reference fields by OCR region ID, not reading
 order. Leave unknown values empty. The runner never sends references.

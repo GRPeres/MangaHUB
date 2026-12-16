@@ -79,15 +79,30 @@ def source_key(result):
     return digest([result['page'], result['engine'], result['engineVersion'], result['output']['regions']])
 
 
-def build_panel(chapters, language, engine, size):
+def dialogue_counts(result):
+    regions = eligible(result)
+    texts = {normalize(r['text']) for r in regions if r['type'] == 'dialogue'}
+    # Reject credit and promo pages even when some of their lines look like speech.
+    if any(re.search(r'https?://|discord\.gg|scanlations?|translated by|typesett(?:er|ing)|support us|recruiting',
+                     text) for text in texts):
+        return 0, 0
+    counts = [sum(ch.isalpha() for ch in text) for text in texts]
+    distinct = sum(n >= 3 for n in counts)
+    if distinct < .6 * len(regions):
+        return 0, 0
+    return distinct, sum(min(n, 60) for n in counts)
+
+
+def build_panel(chapters, language, engine, size, probe=None):
     # Interleave storage variants and take at most one page per series.
     pools = defaultdict(list)
     for c in chapters:
-        if c['language'] == language and engine in c['engines'] and c['pages'] > 0:
+        if c['language'] == language and engine in c['engines'] and c['pages'] >= (5 if probe else 1):
             pools[c['quality'], c['archived']].append(c)
     for pool in pools.values():
         pool.sort(key=lambda c: digest(c['id']))
     seen, panel = set(), []
+    probes = 0
     while len(panel) < size and any(pools.values()):
         for key in sorted(pools):
             if not pools[key] or len(panel) == size:
@@ -95,8 +110,22 @@ def build_panel(chapters, language, engine, size):
             c = pools[key].pop()
             if c['series'] in seen:
                 continue
-            seen.add(c['series'])
             index = int(digest(c['id'])[:8], 16) % c['pages']
+            if probe:
+                # Try at most two interior pages per chapter, with a hard total OCR budget.
+                margin = max(2, c['pages'] // 5)
+                candidates = sorted(range(margin, c['pages'] - margin), key=lambda i: digest([c['id'], i]))
+                for index in candidates[:2]:
+                    if probes >= size * 6:
+                        raise ValueError(f'OCR sampling limit reached: found {len(panel)}/{size} dialogue pages')
+                    probes += 1
+                    count, letters = dialogue_counts(probe(c['id'], index))
+                    if count >= 4 and letters >= 60:
+                        print(f'Dialogue page {len(panel)+1}: {count} distinct lines after {probes} probes', flush=True)
+                        break
+                else:
+                    continue
+            seen.add(c['series'])
             panel.append(dict(chapter=c['id'], index=index, quality=c['quality'], archived=c['archived']))
     if len(panel) != size:
         raise ValueError(f'Only {len(panel)} distinct eligible series; reduce --pages')
@@ -159,7 +188,7 @@ def summary(rows):
         translated = sum(r['lines'] for r in ok)
         requested = translated + sum(len(r.get('skipped', {})) for r in ok)
         totals.append(dict(quality=quality, mode=mode, attempted=len(group), passed=len(ok),
-            translationCoverage=translated/requested if requested and mode != 'ocr' else None,
+            translationCoverage=translated/requested if requested and mode in ('text','hybrid','image') else None,
             failed=len(group)-len(ok), regions=sum(r['lines'] for r in ok),
             skipped=sum(len(r.get('skipped', {})) for r in ok),
             textFallbacks=sum(r.get('textFallback', False) for r in ok),
@@ -223,6 +252,8 @@ def run(args, call):
         return 2 if problems else 0
     path = ROOT / f'{args.panel}.json'
     settings = dict(language=args.language, engine=args.engine, target=args.target)
+    if args.dialogue:
+        settings['sampling'] = 'dialogue-v1'
     if path.exists():
         panel = json.loads(path.read_text(encoding='utf-8'))
         if panel['settings'] != settings or len(panel['pages']) != args.pages:
@@ -230,7 +261,8 @@ def run(args, call):
     else:
         if args.modes:
             raise ValueError('Run locally first and inspect the panel before enabling OpenAI.')
-        panel = dict(settings=settings, pages=build_panel(state['chapters'], args.language, args.engine, args.pages))
+        probe = (lambda chapter, index: extract(call, chapter, index, args.engine, False)) if args.dialogue else None
+        panel = dict(settings=settings, pages=build_panel(state['chapters'], args.language, args.engine, args.pages, probe))
         save(path, panel)
     if args.pages * len(args.modes) > args.request_limit:
         raise ValueError('Worst-case request count exceeds --request-limit')
@@ -303,12 +335,13 @@ if __name__ == '__main__':
     parser.add_argument('--target', default='pt-BR', choices=['pt-BR','en','es','ja','fr'])
     parser.add_argument('--engine', default='small', choices=['small','hybrid','manga','korean'])
     parser.add_argument('--fresh', action='store_true')
+    parser.add_argument('--dialogue', action='store_true', help='Select dialogue-rich interior pages using local OCR')
     parser.add_argument('--gate', action='store_true', help='Score reviewed OCR references locally, no translation')
     parser.add_argument('--pages', type=int, default=5)
     parser.add_argument('--request-limit', type=int, default=0)
     parser.add_argument('--modes', nargs='+', default=[], choices=['text','hybrid','image'])
     args = parser.parse_args()
-    if (args.gate and args.modes or not re.fullmatch(r'[a-zA-Z0-9_-]{1,48}', args.panel) or not 1 <= args.pages <= 60
+    if (args.gate and (args.modes or args.dialogue) or not re.fullmatch(r'[a-zA-Z0-9_-]{1,48}', args.panel) or not 1 <= args.pages <= 60
             or len(set(args.modes)) != len(args.modes) or not 0 <= args.request_limit <= 180):
         parser.error('Invalid panel name, page count, request limit or duplicate mode')
     sys.exit(run(args, login()))
