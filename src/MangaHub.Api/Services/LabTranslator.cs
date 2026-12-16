@@ -45,6 +45,8 @@ public sealed class LabTranslator(ExtractionRepository repo, ChatGptProposalProv
         for (int i = request.Start; i < request.Start + request.Count; i++)
         {
             var (page, image) = await repo.Read(request.ChapterId, i, ct);
+            if (request.ExpectedPageHash != null && request.ExpectedPageHash != page.Hash)
+                throw new ArgumentException("Benchmark page changed. Review it again before sending.");
             var extraction = (await repo.List<LabResult>("result", ExtractionRepository.ResultKey(page), ct))
                 .FirstOrDefault(r => r.Direction == request.Direction && r.Engine == request.Engine)
                 ?? throw new ArgumentException($"Extract page {i+1} with the selected engine and direction first.");
@@ -76,7 +78,7 @@ public sealed class LabTranslator(ExtractionRepository repo, ChatGptProposalProv
             """;
         var result = await provider.TranslateAsync(Model!, instructions, content, ct);
         return new([.. pages], Parse(result.Text, expected), images, (int)timer.ElapsedMilliseconds,
-            result.InputTokens, result.OutputTokens);
+            result.InputTokens, result.OutputTokens, Model);
     }
 
     public static TranslatedLine[] Parse(string json, HashSet<(int, int)> expected)

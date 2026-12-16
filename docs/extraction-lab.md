@@ -123,6 +123,63 @@ Select a region to compare alternate modes for that target. Translations,
 edits and ratings live only in the current lab view, keyed by page hash,
 OCR engine, direction, mode and target. No translated reader files are created.
 
+## Unattended checks
+
+From the repo root, with the staging SSH tunnel open and the Windows
+lab credential saved under the same Windows profile:
+
+```powershell
+# Pin five English pages from distinct series, then replay the same panel.
+.\scripts\ocr\benchmark.ps1
+# Force new timings on updated staging rather than reading cached measurements.
+.\scripts\ocr\benchmark.ps1 --fresh
+# Score all hand-reviewed OCR references; evaluate English/small by default.
+.\scripts\ocr\benchmark.ps1 --gate
+```
+
+The command uses only localhost:15089. Credentials go via stdin, never command
+arguments. It can run without an open browser. Keep one runner active at a time.
+JSON reports and the editable panel live in .artifacts/lab-benchmark (ignored).
+Use --panel NAME --pages 30 --language en --engine small to pin a larger set.
+Storage labels describe the initial sample. The runner does not store images or
+provider responses. Page indexes are zero-based in JSON, one-based in the UI.
+
+The smoke test checks processing, not accuracy. Cached elapsed times are
+historical; fresh OCR reports cold values separately from warm median and p95
+(nearest rank). Peak memory is container lifetime. Avoid drawing conclusions
+about the tail from a handful of samples.
+
+For the independent OCR gate, correct the regions, labels, text and order
+in the lab and save reviewed pages. Include dialogue-free pages, rotated
+effects and short replies. The gate reruns all reviewed pages and engines.
+It requires at least 30 pages and 20 labeled effects for the requested
+language/engine across qualities. Each represented quality must meet the
+OCR targets above, retain at least 95% of labeled dialogue as nonempty
+translation input and leak no matched effects. Counts use one-to-one IoU
+matches at 0.5. Unmatched or merged effects may evade this measure. Missing
+measurements or failed checks return nonzero. A pass is a regression check
+on this sample, not a guarantee about unseen pages or translation fidelity.
+
+For optional live tests, review the pinned pages first and add independent
+translations to the panel's reference fields by OCR region ID, not reading
+order. Leave unknown values empty. The runner never sends references.
+After staging is updated and authorized, explicitly choose modes and set
+a request ceiling. Example for the default five pages:
+
+```powershell
+.\scripts\ocr\benchmark.ps1 --modes text hybrid image --request-limit 15
+```
+
+This authorizes OpenAI requests, including full page images in image mode
+and on uncertain hybrid pages. No requests by default, no automatic retries.
+The cap limits calls, not tokens. Each mode gets one page at a time to
+isolate the effect of images; this does not evaluate multi-page continuity.
+Compare identical panel digests. Review unchanged lines and digit changes
+as flags, not errors. Character trigram F1 is mean wording similarity on
+reviewed lines only, not meaning or naturalness. Inspect reported tokens,
+images, latency, sample counts and failures together. A failed request stops
+the run with a partial report. No automatic promotion to the production reader.
+
 ## Development checks
 
 Build the isolated Compose stack with project name mh-ocr-test and LAB_CONTEXT=.

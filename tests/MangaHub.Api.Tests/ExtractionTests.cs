@@ -95,6 +95,18 @@ public sealed class ExtractionTests
     }
 
     [Fact]
+    public void DetectingSpeechIsNotEnoughIfItGetsFilteredOut()
+    {
+        var speech = Line(1,.1,"No!");
+        var effect = Line(2,.5,"BAM") with { Type="effect" };
+        var score = Score([speech, effect], [speech with { Type="effect" }, effect with { Type="dialogue" }]);
+        Assert.Equal(1d,score.Recall);
+        Assert.Equal(0d,score.SpeechRetained);
+        Assert.Equal(1d,score.EffectLeakage);
+        Assert.Null(Score([speech],[speech]).EffectLeakage);
+    }
+
+    [Fact]
     public void DuplicateDetectionDoesNotImproveRecall()
     {
         var score = Score([Line(1, .1, "A"), Line(2, .7, "B")], [Line(1, .1, "A"), Line(2, .1, "A")]);

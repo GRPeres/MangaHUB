@@ -133,7 +133,7 @@ public sealed class ExtractionWorker(IServiceScopeFactory scopes, IHttpClientFac
             var direction = item.Reference?.Direction ?? req.Direction;
             var key = ExtractionRepository.ResultKey(page) + direction + "/" + item.Engine;
             var result = (await repo.List<LabResult>("result", key, ct)).FirstOrDefault();
-            if (result == null || req.Mode == "benchmark")
+            if (result == null || req.Mode is "benchmark" or "measure")
             {
                 while (true)
                 {

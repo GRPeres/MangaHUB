@@ -11,9 +11,11 @@ public record LabOutput(int Width, int Height, LabRegion[] Regions, int ElapsedM
 public record LabResult(LabPage Page, string Language, string Quality, string Engine, string EngineVersion, LabOutput Output, string Direction = "auto");
 public record LabPreview(LabPage Page, string Image, LabResult[] Results, LabReference? Reference);
 public record LabScore(string Language, string Quality, string Engine, int Pages, double? Recall,
-    double? Precision, double? Placement, double? Accuracy, double? Order, double? WarmMs, int? PeakMiB);
+    double? Precision, double? Placement, double? Accuracy, double? Order, double? WarmMs, int? PeakMiB,
+    double? SpeechRetained = null, double? EffectLeakage = null, int DialogueCount = 0, int EffectCount = 0);
 public record LabRun(Guid Id, LabRequest Request, string State, int Done, int Total, string? Error = null, LabScore[]? Scores = null);
 public record LabState(bool Enabled, LabChapter[] Chapters, LabPage[] References, LabRun? Run, bool CanTranslate = false);
-public record TranslationRequest(Guid ChapterId, int Start, int Count, string Engine, string Direction, string Mode, string Target);
+public record TranslationRequest(Guid ChapterId, int Start, int Count, string Engine, string Direction, string Mode, string Target,
+    string? ExpectedPageHash = null);
 public record TranslatedLine(int Page, int Id, string Translation);
-public record TranslationBatch(LabPage[] Pages, TranslatedLine[] Lines, int Images, int ElapsedMs, int? InputTokens, int? OutputTokens);
+public record TranslationBatch(LabPage[] Pages, TranslatedLine[] Lines, int Images, int ElapsedMs, int? InputTokens, int? OutputTokens, string? Model = null);

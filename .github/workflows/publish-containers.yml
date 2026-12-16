@@ -42,6 +42,9 @@ jobs:
       - name: Run tests
         run: dotnet test MangaHub.sln --configuration Release
 
+      - name: Check lab benchmark scoring (offline)
+        run: python3 -m unittest discover -s scripts/ocr -p test_benchmark.py
+
       - name: Publish browser test build
         run: dotnet publish src/MangaHub.Web --configuration Release --output .artifacts/browser-wwwroot
 

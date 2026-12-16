@@ -52,6 +52,7 @@ public static class ExtractionScoring
     public static LabScore Score(IEnumerable<(LabResult Result, LabReference Reference)> samples)
     {
         var first = samples.First().Result;
+        int retained = 0, effects = 0, leaked = 0;
         int truth = 0, detected = 0, matches = 0, placed = 0, dialogue = 0, found = 0, chars = 0, errors = 0, ordered = 0, pairs = 0;
         foreach (var (result, reference) in samples)
         {
@@ -61,11 +62,18 @@ public static class ExtractionScoring
             truth += a.Length;
             detected += b.Length;
             dialogue += a.Count(r => r.Type == "dialogue");
+            effects += a.Count(r => r.Type == "effect");
+            var included = LabTranslator.TranslationRegions(b).Select(r => r.Id).ToHashSet();
             matches += map.Count;
             placed += Match(a, b, .75).Count;
             foreach (var (i, j) in map)
             {
                 if (a[j].Type == "dialogue") found++;
+                if (included.Contains(b[i].Id))
+                {
+                    if (a[j].Type == "dialogue") retained++;
+                    if (a[j].Type == "effect") leaked++;
+                }
                 var text = Clean(a[j].Text);
                 chars += text.Length;
                 errors += Distance(text, Clean(b[i].Text));
@@ -80,6 +88,6 @@ public static class ExtractionScoring
         return new(first.Language, first.Quality, first.Engine, samples.Count(), Ratio(found, dialogue),
             Ratio(matches, detected), Ratio(placed, truth), Ratio(chars - errors, chars), Ratio(ordered, pairs),
             samples.Where(x => !x.Result.Output.Cold).Average(x => (double?)x.Result.Output.ElapsedMs),
-            samples.Max(x => x.Result.Output.PeakMiB));
+            samples.Max(x => x.Result.Output.PeakMiB), Ratio(retained, dialogue), Ratio(leaked, effects), dialogue, effects);
     }
 }

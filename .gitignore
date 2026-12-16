@@ -29,4 +29,5 @@ postgres-data/
 *.cbr
 *.zip
 *.rar
+.artifacts/lab-benchmark/
 *.7z

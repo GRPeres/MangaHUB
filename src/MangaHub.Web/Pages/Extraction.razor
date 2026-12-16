@@ -75,11 +75,13 @@
             @if (run.Scores is {Length:>0})
             {
                 <div class="scroll"><table>
-                    <thead><tr>@foreach(var heading in new[]{"Language","Quality","Engine","Pages","Recall","Precision","Placement","Characters","Order","Warm avg","Peak"}) { <th>@heading</th> }</tr></thead>
+                    <thead><tr>@foreach(var heading in new[]{"Language","Quality","Engine","Pages","Recall","Precision","Placement","Characters","Order","Speech kept","Effects leaked","Warm avg","Peak"}) { <th>@heading</th> }</tr></thead>
                     <tbody>@foreach(var s in run.Scores)
                     {
                         <tr><td>@s.Language</td><td>@s.Quality</td><td>@Label(s.Engine)</td><td>@s.Pages</td>
                             @foreach(var value in new[]{s.Recall,s.Precision,s.Placement,s.Accuracy,s.Order}) { <td>@(value?.ToString("P1")??"N/A")</td> }
+                            <td>@(s.SpeechRetained?.ToString("P1")??"N/A") (@s.DialogueCount)</td>
+                            <td>@(s.EffectLeakage?.ToString("P1")??"N/A") (@s.EffectCount)</td>
                             <td>@(s.WarmMs?.ToString("0")??"N/A") ms</td><td>@s.PeakMiB MiB</td></tr>
                     }</tbody>
                 </table></div>

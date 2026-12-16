@@ -61,7 +61,7 @@ public sealed class ExtractionController(CurrentUserService users, ExtractionRep
     [HttpPost("run")]
     public IActionResult Start(LabRequest request) =>
         request.Direction is not ("auto" or "rtl" or "ltr") ||
-        request.Mode is not ("page" or "chapter" or "compare" or "benchmark") ? BadRequest() :
+        request.Mode is not ("page" or "measure" or "chapter" or "compare" or "benchmark") ? BadRequest() :
         worker.Start(request) is { } run ? Ok(run) : Conflict("Another extraction is running.");
 
     [HttpPost("cancel")]
