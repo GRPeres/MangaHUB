@@ -20,7 +20,7 @@ public sealed class ExtractionRepository(MangaHubDbContext db, IConfiguration co
         """, ct);
 
     public Task Clean(CancellationToken ct) => db.Database.ExecuteSqlRawAsync("""
-        DELETE FROM extraction_lab WHERE kind <> 'reference' AND updated < now() - interval '30 days'
+        DELETE FROM extraction_lab WHERE kind IN ('result','run') AND updated < now() - interval '30 days'
         """, ct);
 
     public async Task<T[]> List<T>(string kind, string prefix, CancellationToken ct)
@@ -63,13 +63,15 @@ public sealed class ExtractionRepository(MangaHubDbContext db, IConfiguration co
     private static bool Safe(string value) => !string.IsNullOrEmpty(value) &&
         value.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_');
 
-    private (string Path, bool Archived)? Find(Source c)
+    private (string Path, bool Archived)? Find(Source c, bool reader = false)
     {
         if (!Safe(c.Series) || !Safe(c.SourceId)) return null;
         var suffix = Path.Combine("mangadex", c.Quality == "data-saver" ? "data-saver" : "", c.Series, c.SourceId + ".cbz");
-        var active = Path.Combine(Root, suffix);
+        var root = reader ? config["MangaHub:MangaDexCachePath"] : Root;
+        if (string.IsNullOrWhiteSpace(root)) return null;
+        var active = Path.Combine(root, suffix);
         if (File.Exists(active)) return (active, false);
-        var archive = Path.Combine(Root, "archive", suffix);
+        var archive = Path.Combine(root, "archive", suffix);
         return File.Exists(archive) ? (archive, true) : null;
     }
 
@@ -88,10 +90,10 @@ public sealed class ExtractionRepository(MangaHubDbContext db, IConfiguration co
         return chapters.OrderBy(c => c.Title).ThenBy(c => c.Number.Length).ThenBy(c => c.Number).ToArray();
     }
 
-    public async Task<(LabPage Page, ArchivePage Image)> Read(Guid id, int index, CancellationToken ct)
+    public async Task<(LabPage Page, ArchivePage Image)> Read(Guid id, int index, CancellationToken ct, bool reader = false)
     {
         var row = await Sources(id).SingleOrDefaultAsync(ct);
-        if (row is null || index < 0 || index >= row.Pages || Find(row) is not { } file)
+        if (row is null || index < 0 || index >= row.Pages || Find(row,reader) is not { } file)
             throw new FileNotFoundException();
         var image = await MangaHub.Infrastructure.Local.CbzArchiveReader.ReadPageAsync(file.Path, index, 16 * 1024 * 1024, ct)
             ?? throw new FileNotFoundException();

@@ -1,0 +1,168 @@
+using MangaHub.Api.Repositories;
+using MangaHub.Core.Dto;
+using MangaHub.Core.Services;
+using MangaHub.Infrastructure.Data;
+using Microsoft.EntityFrameworkCore;
+
+namespace MangaHub.Api.Services;
+
+public sealed class ReaderTranslations(ExtractionRepository repo, MangaHubDbContext db, LabTranslator translator,
+    ExtractionWorker ocr, IConfiguration config)
+{
+    private static readonly SemaphoreSlim PageSlot = new(1);
+    private const string Prompt = "prompt-1";
+    private const string Root = "MangaHub:Extraction:Beta:";
+    private string Model => config["MangaHub:IssueProposals:Model"] ?? "";
+    public bool Configured => repo.Enabled && translator.Enabled && config.GetValue<bool>(Root + "Enabled");
+    private string Day => DateTime.UtcNow.ToString("yyyyMMdd", System.Globalization.CultureInfo.InvariantCulture);
+    private record Visit(string Key, Guid Chapter, string Title, string Number, int Pages, string Source, string Engine,
+        string Target, string Mode, string Version, DateTimeOffset Started);
+    private record Measurement(string Version, string State, long Tokens, int Ms, bool Fallback);
+    private record Rating(string Title, string Number, string Version, TranslationReview Review);
+    public static string[] Targets(string preferences) => LanguagePreferences.Parse(preferences)
+        .Select(l => l == "pt-br" ? "pt-BR" : l).Where(l => l is "pt-BR" or "pt" or "en" or "fr" or "es" or "ja").ToArray();
+
+    public Task Put<T>(string kind, string key, T value, CancellationToken ct) => repo.Put("beta-" + kind, key, value, ct);
+    private Task<T[]> All<T>(string kind, string prefix, CancellationToken ct) => repo.List<T>("beta-" + kind, prefix, ct);
+    private async Task<T?> One<T>(string kind, string key, CancellationToken ct) where T : class =>
+        (await All<T>(kind, key, ct)).FirstOrDefault();
+    public async Task<TranslationPolicy> Policy(CancellationToken ct) =>
+        await One<TranslationPolicy>("policy", "current", ct) ?? new(true, config.GetValue(Root + "DailyPages", 50), "hybrid");
+
+    public async Task<BetaSettings> Settings(Guid user, CancellationToken ct)
+    {
+        if (!Configured) return new(false, false, []);
+        var account = await db.Users.FindAsync([user], ct);
+        if (account == null || !CurrentUserService.IsAdmin(account)) return new(false, false, []);
+        var allowed = config.GetSection(Root + "Accounts").Get<string[]>() ?? [];
+        if (allowed.Length > 0 && !allowed.Contains(user.ToString(), StringComparer.OrdinalIgnoreCase)) return new(false, false, []);
+        var targets = Targets(account.PreferredLanguage);
+        return new((await Policy(ct)).Enabled && targets.Length > 0,
+            (await All<bool>("preference", user.ToString(), ct)).FirstOrDefault(), targets, account.PreferredLanguage);
+    }
+
+    public async Task<bool> Offer(Guid user, CancellationToken ct) =>
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO extraction_lab(kind,key,data) VALUES ('beta-preference',{user.ToString()},'false')
+            ON CONFLICT DO NOTHING
+            """, ct) == 1;
+
+    private string Version(string source, string target, string engine, string mode) =>
+        $"{source} > {target} / {Model} / {engine} {ExtractionRepository.Version} / {Prompt} / {mode}";
+    private static string CacheKey(Guid id, string version) => $"{id}/{version}/";
+    private static string VisitKey(Guid user, Guid session) => $"{user}/{session}";
+    public async Task<ReaderLaunchResponse> Attach(Guid user, ReaderLaunchResponse launch, string[] targets, CancellationToken ct)
+    {
+        var c = await db.Chapters.AsNoTracking().Include(x => x.Series).SingleAsync(x => x.Id == launch.CachedChapterId, ct);
+        var source = c.Language.ToLowerInvariant();
+        var engine = ExtractionRepository.Engines(source).FirstOrDefault();
+        if (engine == null || targets.Contains(source, StringComparer.OrdinalIgnoreCase)) return launch;
+        var policy = await Policy(ct);
+        if (!policy.Enabled) return launch;
+        var target = targets[0];
+        foreach (var candidate in targets)
+        {
+            var prefix = CacheKey(c.Id, Version(source, candidate, engine, policy.Mode));
+            if (await db.Database.SqlQuery<int>($"""
+                SELECT 1 AS "Value" FROM extraction_lab WHERE kind='beta-page' AND starts_with(key,{prefix}) LIMIT 1
+                """).AnyAsync(ct)) { target = candidate; break; }
+        }
+        var session = Guid.NewGuid();
+        await Put("visit", VisitKey(user, session), new Visit(VisitKey(user, session), c.Id, c.Series!.Title, c.ChapterNumber, c.PageCount, source,
+            engine, target, policy.Mode, Version(source, target, engine, policy.Mode), DateTimeOffset.UtcNow), ct);
+        return launch with { ReaderUrl = launch.ReaderUrl + $"&translation={session}&target={target}" };
+    }
+
+    public async Task<ReaderTranslation?> Page(Guid user, Guid session, Guid chapter, int index, CancellationToken ct)
+    {
+        var key = VisitKey(user, session);
+        var visit = await One<Visit>("visit", key, ct);
+        if (visit == null || visit.Chapter != chapter || index < 0 || index >= visit.Pages ||
+            visit.Started < DateTimeOffset.UtcNow.AddDays(-1) ||
+            visit.Version != Version(visit.Source, visit.Target, visit.Engine, visit.Mode)) return null;
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(85));
+        ct = timeout.Token;
+        await PageSlot.WaitAsync(ct);
+        try
+        {
+            var settings = await Settings(user, ct);
+            if (!settings.Available || !settings.Enabled || !settings.Targets.Contains(visit.Target)) return null;
+            var (page, image) = await repo.Read(chapter, index, ct, reader: true);
+            var cacheKey = CacheKey(chapter, visit.Version) + index + "/" + page.Hash;
+            var cached = await One<ReaderTranslation>("page", cacheKey, ct);
+            if (cached != null)
+            {
+                await Put("hit", key + "/" + index, visit.Version, ct);
+                return cached;
+            }
+            var resultKey = ExtractionRepository.ResultKey(page) + "auto/" + visit.Engine;
+            var result = (await repo.List<LabResult>("result", resultKey, ct)).FirstOrDefault();
+            if (result == null)
+            {
+                var output = await ocr.Infer(image.Bytes, visit.Source, "auto", visit.Engine, ct);
+                result = new(page, visit.Source, "", visit.Engine, ExtractionRepository.Version, output);
+                await repo.Put("result", resultKey, result, ct);
+            }
+            var policy = await Policy(ct);
+            if (!policy.Enabled || !(await Settings(user, ct)).Enabled) return null;
+            var regions = LabTranslator.TranslationRegions(result.Output.Regions);
+            var measureKey = Day + "/" + Guid.NewGuid();
+            if (regions.Length > 0)
+            {
+                // The single API owns PageSlot. Reserve before sending, including interrupted attempts.
+                if ((await All<Measurement>("usage", Day + "/", ct)).Length >= policy.DailyPages)
+                    throw new ArgumentException("Daily translation limit reached. Original page shown.");
+                await Put("usage", measureKey, new Measurement(visit.Version, "failed", -1, 0, false), ct);
+            }
+            var batch = await translator.Translate(new(chapter, index, 1, visit.Engine, "auto", visit.Mode, visit.Target, page.Hash), ct, reader: true);
+            var bubbles = batch.Lines.Where(l => l.SkipReason == null)
+                .Select(l => new ReaderBubble(regions.Single(r => r.Id == l.Id).Bounds, l.Translation)).ToArray();
+            var translation = new ReaderTranslation(visit.Target, result.Output.Width, result.Output.Height, bubbles, batch.TextFallback);
+            await Put("page", cacheKey, translation, ct);
+            if (regions.Length > 0)
+                await Put("usage", measureKey, new Measurement(visit.Version, "ok", batch.InputTokens + batch.OutputTokens ?? -1,
+                    batch.ElapsedMs, batch.TextFallback), ct);
+            return translation;
+        }
+        finally { PageSlot.Release(); }
+    }
+
+    public static bool Valid(TranslationReview r, int pages) =>
+        Ratings(r).All(x => x is >= 1 and <= 5) && r.Comment?.Length is not > 1000 &&
+        (r.ProblemPage == null || r.ProblemPage >= 1 && r.ProblemPage <= pages);
+    private static int[] Ratings(TranslationReview r) => [r.Naturalness, r.Readability, r.Coherence, r.Placement];
+
+    public async Task<bool> Finish(Guid user, Guid session, TranslationReview? review, CancellationToken ct)
+    {
+        var key = VisitKey(user, session);
+        var v = await One<Visit>("visit", key, ct);
+        if (v == null || review != null && !Valid(review, v.Pages)) return false;
+        await Put("finish", key, key, ct);
+        if (review != null) await Put("rating", key, new Rating(v.Title, v.Number, v.Version, review), ct);
+        return true;
+    }
+
+    public async Task<TranslationDashboard> Dashboard(CancellationToken ct)
+    {
+        var finished = (await All<string>("finish", "", ct)).ToHashSet();
+        var ratings = await All<Rating>("rating", "", ct);
+        var usage = await All<Measurement>("usage", "", ct);
+        var hits = await All<string>("hit", "", ct);
+        var groups = (await All<Visit>("visit", "", ct))
+            .GroupBy(x => x.Version).Select(g =>
+            {
+                var reviews = ratings.Where(r => r.Version == g.Key).Select(r => Ratings(r.Review)).ToArray();
+                var attempts = usage.Where(m => m.Version == g.Key).ToArray();
+                var success = attempts.Where(m => m.State == "ok").ToArray();
+                return new TranslationGroup(g.Key, g.Count(), g.Count(x => finished.Contains(x.Key)),
+                    g.Count(x => !finished.Contains(x.Key) && x.Started < DateTimeOffset.UtcNow.AddHours(-24)),
+                    reviews.Length, reviews.Length == 0 ? [] : Enumerable.Range(0, 4).Select(i => reviews.Average(r => r[i])).ToArray(),
+                    success.Length, hits.Count(h => h == g.Key), attempts.Length - success.Length, success.Count(m => m.Fallback),
+                    success.Length == 0 ? 0 : success.Average(m => m.Ms), success.Sum(m => Math.Max(m.Tokens, 0)), attempts.Count(m => m.Tokens < 0));
+            }).ToArray();
+        return new(await Policy(ct), (await All<Measurement>("usage", Day + "/", ct)).Length, groups,
+            ratings.Where(r => r.Review.ProblemPage != null || !string.IsNullOrWhiteSpace(r.Review.Comment))
+                .Select(r => new TranslationReport(r.Title, r.Number, r.Version, r.Review)).Take(100).ToArray());
+    }
+}

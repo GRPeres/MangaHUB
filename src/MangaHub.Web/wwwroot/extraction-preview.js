@@ -11,7 +11,7 @@ function samplePage(image) {
     return ctx.getImageData(0, 0, canvas.width, canvas.height);
 }
 
-function shade(x, y) {
+function shadeAt(pixels, x, y) {
     const i = (y * pixels.width + x) * 4;
     return (pixels.data[i] + pixels.data[i + 1] + pixels.data[i + 2]) / 3;
 }
@@ -20,11 +20,12 @@ function intersect(a, b) {
     return a.x < b.r && a.r > b.x && a.y < b.b && a.b > b.y;
 }
 
-function layout(minimumOnly = false) {
-    const image = current?.querySelector("img");
+function layout(minimumOnly = false, currentPage = current, image = currentPage?.querySelector("img")) {
+    const current = currentPage;
     if (!image?.naturalWidth || !current.clientWidth) return;
-    pixels ??= samplePage(image);
-    const {width, height} = pixels;
+    const bitmap = currentPage.classList.contains("translated-layer") ? samplePage(image) : (pixels ??= samplePage(image));
+    const shade = (x,y) => shadeAt(bitmap,x,y);
+    const {width, height} = bitmap;
     const boxes = Array.from(current.querySelectorAll(".sample"), node => {
         const x = parseFloat(node.style.left) * width / 100;
         const y = parseFloat(node.style.top) * height / 100;
@@ -100,6 +101,20 @@ function layout(minimumOnly = false) {
             occupied[i]=area;
         }
     });
+}
+
+export function watchReader(layer) {
+    if (!layer?.parentElement) return { stop() {} };
+    const image = layer.parentElement.querySelector(".reader-page-image,.reader-page-image-vertical");
+    const refresh = () => {
+        if (!layer.isConnected || !image?.naturalWidth) return;
+        try { layout(false, layer, image); }
+        catch { layer.querySelectorAll(".sample").forEach(node=>node.classList.add("compact")); }
+    };
+    const resize = new ResizeObserver(refresh);
+    resize.observe(layer);
+    image?.addEventListener("load", refresh);
+    return { stop() { resize.disconnect(); image?.removeEventListener("load", refresh); } };
 }
 
 function schedule() {

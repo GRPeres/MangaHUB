@@ -9,6 +9,7 @@
 @inject MessageService Messages
 @inject ReaderSettingsService ReaderSettings
 @inject UsageApiService UsageApi
+@inject MangaHub.Web.API.ApiHttpClient TranslationApi
 @implements IAsyncDisposable
 
 <PageTitle>Reader</PageTitle>
@@ -21,7 +22,15 @@
                     <MudIconButton Icon="@PreviousIcon" Color="Color.Primary" OnClick="Previous" Disabled="@PreviousDisabled" aria-label="@PreviousLabel" />
                 </MudTooltip>
             </div>
-            <MudText Typo="Typo.body2" Class="reader-page-count">Page @(page + 1) / @PageCount</MudText>
+            <div class="reader-page-count">
+                Page @(page + 1) / @PageCount
+                @if (Translation != null)
+                {
+                    <MudIconButton Icon="@Icons.Material.Filled.Translate" Color="@(original ? Color.Default : Color.Primary)" Size="Size.Small"
+                        title="Toggle original page" OnClick="()=> original = !original" />
+                    <small>@(original ? "Original" : $"AI · {Target}")</small>
+                }
+            </div>
             <div class="reader-toolbar-next">
                 <MudTooltip Text="@NextLabel">
                     <MudIconButton Icon="@NextIcon" Color="Color.Primary" OnClick="Next" Disabled="@NextDisabled" aria-label="@NextLabel" />
@@ -42,13 +51,19 @@
                 @for (var pageIndex = 0; pageIndex < PageCount; pageIndex++)
                 {
                     var currentPageIndex = pageIndex;
-                    <img @key="@($"{pageImageVersion}-{pageIndex}")"
+                    <div @key="@($"{pageImageVersion}-{pageIndex}")" style="position:relative;width:100%">
+                    <img
                          class="reader-page-image-vertical"
                          data-reader-page="@currentPageIndex"
                          src="@ReadApi.GetPageUrl(ChapterId, currentPageIndex, pageImageVersion)"
                          alt="Manhwa page @(currentPageIndex + 1)"
                          @onload="() => OnVerticalPageLoaded(currentPageIndex)"
                          @onerror="OnPageLoadFailed" />
+                    @if (!original && translations.TryGetValue(currentPageIndex,out var translated))
+                    {
+                        <TranslatedBubbles Data="translated" />
+                    }
+                    </div>
                 }
                 <div class="reader-vertical-end" @ref="verticalEnd" aria-hidden="true"></div>
             }
@@ -68,6 +83,10 @@
                      alt="Manga page @(page + 1)"
                      @onload="OnPageLoaded"
                      @onerror="OnPageLoadFailed" />
+                @if (!original && translations.TryGetValue(page,out var translated))
+                {
+                    <TranslatedBubbles @key="translated" Data="translated" />
+                }
                 <button type="button"
                         class="reader-page-hit-area reader-page-hit-area-previous"
                         aria-label="Previous page"
@@ -147,6 +166,26 @@
                          OnConfirm="ConfirmChapterJump"
                          OnReadAlternative="ReadChapterJumpAlternative" />
 
+@if (Translation is { } session)
+{
+    @if (!original && !translations.ContainsKey(page))
+    {
+        <div class="translation-state" role="status">
+            @if (translationErrors.TryGetValue(page,out var reason))
+            {
+                @reason
+                <MudButton OnClick="()=>translationErrors.Remove(page)">Retry</MudButton>
+            }
+            else { <span>Translating page @(page+1)…</span> }
+        </div>
+    }
+    @if (confirmedRead == ChapterId && translations.Values.Any(p=>p.Bubbles.Length>0)
+        && (translations.ContainsKey(PageCount-1) || translationErrors.ContainsKey(PageCount-1)))
+    {
+        <TranslationFeedback @key="session" Session="session" Pages="PageCount" />
+    }
+}
+
 @if (languageFallbackNext is not null && fallbackLanguages.Count > 0)
 {
     <div class="mh-modal-backdrop mh-reader-dialog-backdrop">
@@ -154,6 +193,10 @@
             <MudStack Spacing="3">
                 <MudText id="reader-language-fallback-title" Typo="Typo.h2">Chapter available in another language</MudText>
                 <MudText Typo="Typo.body1">There is no matching @LanguageLabel(ActiveLanguage) chapter in this direction, but MangaDex has one in another language.</MudText>
+                @if (translationOffer != null)
+                {
+                    <TranslationPreference Offer="@translationOffer" Accepted="EnableTranslation" />
+                }
                 <MudSelect T="string" @bind-Value="fallbackLanguage" Label="Continue in" Variant="Variant.Outlined">
                     @foreach (var language in fallbackLanguages)
                     {
@@ -180,10 +223,40 @@
     [SupplyParameterFromQuery(Name = "quality")] public string? ReaderImageQuality { get; set; }
     [SupplyParameterFromQuery(Name = "vertical")] public bool IsVerticalReader { get; set; }
     [SupplyParameterFromQuery(Name = "page")] public int? InitialPage { get; set; }
+    [SupplyParameterFromQuery] public Guid? Translation { get; set; }
+    [SupplyParameterFromQuery] public string? Target { get; set; }
+    private string? translationOffer;
+    private Guid? loadedTranslation;
+    private bool original, translating, disposed, translateJump;
+    private readonly Dictionary<int,MangaHub.Core.Dto.ReaderTranslation> translations = [];
+    private readonly Dictionary<int,string> translationErrors = [];
+
+    private async Task TranslatePage(Guid session, int index)
+    {
+        translating = true;
+        try
+        {
+            var result = await TranslationApi.SendWithResultAsync<bool,MangaHub.Core.Dto.ReaderTranslation>(
+                HttpMethod.Post,$"/api/admin/reader-translations/{session}/{ChapterId}/{index}",true);
+            if (session != Translation) return;
+            if (result.Value != null) translations[index] = result.Value;
+            else translationErrors[index] = result.Error;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
+        {
+            if (session == Translation) translationErrors[index] = "Translation unavailable. Original shown.";
+        }
+        finally
+        {
+            translating = false;
+            if (!disposed) await InvokeAsync(StateHasChanged);
+        }
+    }
     private int page;
     private Guid loadedChapterId;
     private Guid prefetchedChapterId;
     private Guid markedReadChapterId;
+    private Guid? confirmedRead;
     private bool isPreparingChapter;
     private bool isPageLoading;
     private bool scrollToInitialPage;
@@ -234,6 +307,13 @@
 
     protected override void OnParametersSet()
     {
+        if (loadedTranslation != Translation || loadedChapterId != ChapterId)
+        {
+            loadedTranslation = Translation;
+            translations.Clear();
+            translationErrors.Clear();
+            original = false;
+        }
         if (loadedChapterId != ChapterId)
         {
             loadedChapterId = ChapterId;
@@ -247,6 +327,7 @@
             readerPreparation = null;
             pageImageVersion = Guid.NewGuid().ToString("N");
             markedReadChapterId = Guid.Empty;
+            confirmedRead = null;
             verticalObservedChapterId = Guid.Empty;
             verticalEndObservedChapterId = Guid.Empty;
         }
@@ -259,6 +340,8 @@
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        if (Translation is { } session && !original && !translating && !translations.ContainsKey(page)
+            && !translationErrors.ContainsKey(page)) _ = TranslatePage(session,page);
         if (firstRender)
         {
             var storedSettings = await ReaderSettings.GetAsync();
@@ -427,12 +510,14 @@
                 if (completedPreparation?.ChapterJump is not null)
                 {
                     chapterJumpNext = next;
+                    translateJump = completedPreparation.TranslationPending;
                     chapterJump = completedPreparation.ChapterJump;
                     return;
                 }
                 if (completedPreparation?.AvailableLanguages is { Count: > 0 })
                 {
                     languageFallbackNext = next;
+                    translationOffer = completedPreparation.TranslationOffer;
                     fallbackLanguages = completedPreparation.AvailableLanguages;
                     fallbackLanguage = fallbackLanguages[0];
                     languageFallbackExternalReaderUrl = completedPreparation.FallbackReaderUrl;
@@ -481,6 +566,13 @@
         }
     }
 
+    private async Task EnableTranslation()
+    {
+        if (languageFallbackNext is not { } next) return;
+        CancelLanguageFallback();
+        await PrepareAdjacentChapterAsync(next);
+    }
+
     private void CancelLanguageFallback()
     {
         languageFallbackNext = null;
@@ -491,6 +583,7 @@
 
     private string AdjacentLanguagePreferences(string? primaryLanguage = null)
     {
+        if (Translation != null && primaryLanguage == null) return preferredLanguage;
         var languages = new List<string>();
         foreach (var language in new[] { primaryLanguage, ActiveLanguage }
                      .Concat(preferredLanguage.Split([',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)))
@@ -533,7 +626,7 @@
 
         var language = chapterJump.Language;
         CancelChapterJump();
-        await PrepareAdjacentChapterAsync(next, language, allowLanguageFallback: true, allowChapterJump: true);
+        await PrepareAdjacentChapterAsync(next, translateJump ? null : language, allowLanguageFallback: !translateJump, allowChapterJump: true);
     }
 
     private async Task ReadChapterJumpAlternative(string language)
@@ -686,10 +779,11 @@
         markedReadChapterId = ChapterId;
         try
         {
-            if (!await MangaApi.MarkCurrentChapterReadAsync(EntryId.Value, ChapterId))
-            {
-                markedReadChapterId = Guid.Empty;
-            }
+            var chapter = ChapterId;
+            var saved = await MangaApi.MarkCurrentChapterReadAsync(EntryId.Value, chapter);
+            if (chapter != ChapterId) return;
+            if (!saved) markedReadChapterId = Guid.Empty;
+            else confirmedRead = chapter;
         }
         catch (HttpRequestException)
         {
@@ -699,6 +793,7 @@
 
     public async ValueTask DisposeAsync()
     {
+        disposed = true;
         if (EntryId is not null)
         {
             var seconds = (int)Math.Min((DateTimeOffset.UtcNow - usageSessionStartedAt).TotalSeconds, 3600);

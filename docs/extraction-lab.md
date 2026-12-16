@@ -1,8 +1,39 @@
 # Text extraction lab (dev only)
 
 Use **Operations > Test text extraction** as a real admin. OCR runs locally
-without LLM calls. Only the optional translation trials below use OpenAI.
-No production reader calls, runtime model downloads or images in PostgreSQL.
+without LLM calls. Only optional translation trials and the separately gated
+reader beta use OpenAI. No runtime model downloads or images in PostgreSQL.
+
+## Admin reader beta
+
+Off by default. Deploy the dev API and web together, with one API replica,
+working OCR and an authorized lab translator. In staging set LAB_TRANSLATE=true,
+LAB_READER_BETA=true and LAB_READER_PAGES=50 (or set the API environment keys
+MangaHub__Extraction__TranslationEnabled, MangaHub__Extraction__Beta__Enabled and
+MangaHub__Extraction__Beta__DailyPages respectively). Optionally restrict eligible
+admins using MangaHub__Extraction__Beta__Accounts__0, __1, etc. with account UUIDs.
+Test accounts and non-admins cannot participate. No manual schema migration.
+Use a staging shelf with a MangaDex title. The beta uses the reader's own
+MangaDexCachePath, **not** the lab's read-only inventory snapshot.
+
+Under Account > Reading opt in or out. The first supported language fallback
+offers enrollment; declining retains the original choices. Enrollment checks
+native languages first, then reuses matching versioned pages for the source
+chapter in preferred target order. Targets: en, pt-BR, pt, fr, es, ja.
+Only visited pages are translated. A reader session expires after 24 hours;
+reopen from Shelf to renew. Toggle the original in the toolbar. Tap compact
+bubbles to expand. After completing a chapter, readers can rate four dimensions
+and flag a page. Reviews and session measurements are separate from general analytics.
+
+Operations > Translation beta controls the pause switch, text/hybrid/image mode
+and daily UTC page limit. Saved policy overrides the initial environment default.
+The budget counts attempted uncached pages with text, including failures, not
+tokens or requests. Image retries can add one provider call. Pausing prevents
+new translations, not a request already sent. Cached pages don't use budget.
+The dashboard counts launches, completions and unfinished sessions after 24h
+(a proxy, not proof of abandonment). It lists the 100 latest comments/page reports.
+Beta data persists separately from 30-day diagnostic cleanup in extraction_lab.
+The admin lab's standalone experiments are not part of the reader budget.
 
 ## TrueNAS staging
 

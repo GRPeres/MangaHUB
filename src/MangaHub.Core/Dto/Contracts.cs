@@ -254,7 +254,10 @@ public sealed record AddToShelfRequest(
     string Notes);
 public sealed record ShelfImportRequest(string CsvText, bool CreateMissingCatalogEntries, Dictionary<string, string>? ColumnMappings = null);
 public sealed record ShelfImportResponse(int Imported, int CreatedCatalogEntries, int UpdatedShelfEntries, int Skipped, List<string> Messages);
-public sealed record ReaderLaunchResponse(string ReaderUrl, string CurrentChapter, int PageCount);
+public sealed record ReaderLaunchResponse(string ReaderUrl, string CurrentChapter, int PageCount)
+{
+    [System.Text.Json.Serialization.JsonIgnore] public Guid CachedChapterId { get; init; }
+}
 public sealed record ReaderChapterMatch(string RequestedChapter, string MatchedChapter, string Language);
 public sealed record ReaderChapterJump(string CurrentChapter, string NextChapter, string Language, List<string> AlternativeLanguages);
 public sealed record ReaderPreparationStatus(
@@ -273,7 +276,9 @@ public sealed record ReaderPreparationStatus(
     ReaderChapterJump? ChapterJump = null,
     bool IsMangaDexUnavailable = false,
     string FallbackReaderUrl = "",
-    bool OpenExternalReader = false);
+    bool OpenExternalReader = false,
+    string? TranslationOffer = null,
+    bool TranslationPending = false);
 public sealed record CachedMangaDexChapterResponse(Guid Id, string ChapterNumber, string Language, string Title, int PageCount, DateTimeOffset CachedAt, bool IsManual);
 public sealed record MangaDexCacheResponse(string MangaDexId, List<CachedMangaDexChapterResponse> Chapters);
 public sealed record MangaDexLanguagesResponse(string MangaDexId, List<string> Languages);

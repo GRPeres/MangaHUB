@@ -1,0 +1,41 @@
+@inject IJSRuntime JS
+@implements IAsyncDisposable
+<div class="translated-layer" @ref="layer">
+    @foreach (var bubble in Data.Bubbles)
+    {
+        var b = bubble.Bounds;
+        <button class="sample" style="@Position(b)" @onclick="()=>expanded=bubble.Text" aria-label="@bubble.Text">
+            <span class="translation" dir="auto">@bubble.Text</span>
+        </button>
+    }
+</div>
+@if (expanded != null)
+{
+    <button class="expanded" @onclick="()=>expanded=null" aria-label="Close translation"><span dir="auto">@expanded</span></button>
+}
+@code {
+    [Parameter, EditorRequired] public MangaHub.Core.Dto.ReaderTranslation Data { get; set; } = default!;
+    private string? expanded;
+    private ElementReference layer;
+    private IJSObjectReference? module, watcher;
+    private static string Position(double[] b) => FormattableString.Invariant($"left:{b[0]*100}%;top:{b[1]*100}%;width:{b[2]*100}%;height:{b[3]*100}%");
+    protected override async Task OnAfterRenderAsync(bool first)
+    {
+        if (!first) return;
+        module = await JS.InvokeAsync<IJSObjectReference>("import","./extraction-preview.js?v=2");
+        if (disposed) { await module.DisposeAsync(); return; }
+        watcher = await module.InvokeAsync<IJSObjectReference>("watchReader",layer);
+        if (disposed) await Stop();
+    }
+    private bool disposed;
+    private async ValueTask Stop()
+    {
+        if (watcher != null) { await watcher.InvokeVoidAsync("stop"); await watcher.DisposeAsync(); }
+        if (module != null) await module.DisposeAsync();
+    }
+    public async ValueTask DisposeAsync()
+    {
+        disposed = true;
+        if (watcher != null) await Stop();
+    }
+}

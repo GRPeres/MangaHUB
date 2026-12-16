@@ -1,0 +1,8 @@
+.translated-layer {position:absolute;inset:0;z-index:3;pointer-events:none}
+.sample {position:absolute;pointer-events:auto;background:transparent;cursor:zoom-in}
+.translation {position:absolute;inset:0;display:grid;align-content:center;font:600 14px/1.08 "Segoe UI",sans-serif;letter-spacing:0;padding:1px;text-align:center;text-wrap:balance;overflow:hidden;background:white;color:black;border-radius:4px}
+.translation.dark {background:#101010;color:white}
+.compact .translation {visibility:hidden}
+.compact::after {content:"…";position:absolute;top:0;right:0;display:grid;align-content:center;width:26px;height:26px;color:white;background:#6435bd;border-radius:50%;border:1px solid white;font-weight:700}
+.expanded {position:fixed;inset:0;z-index:1500;display:grid;place-items:center;background:#0009;cursor:zoom-out}
+.expanded span {background:var(--mud-palette-surface);color:var(--mud-palette-text-primary);padding:1rem;border-radius:8px;max-width:min(90%,32rem);max-height:80dvh;overflow:auto;font-size:1.15rem;overflow-wrap:anywhere}

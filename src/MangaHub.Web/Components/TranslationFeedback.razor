@@ -1,0 +1,57 @@
+@using MangaHub.Core.Dto
+@inject MangaHub.Web.API.ApiHttpClient Api
+
+@if (!closed)
+{
+    <aside class="review" aria-label="Translation feedback">
+        <div class="head">
+            <MudButton StartIcon="@Icons.Material.Filled.RateReview" Color="Color.Primary" OnClick="()=>expanded=!expanded">Rate translation</MudButton>
+            <MudIconButton Icon="@Icons.Material.Filled.Close" aria-label="Dismiss review" OnClick="()=>closed=true"/>
+        </div>
+        @if (expanded)
+        {
+            @for (var i=0;i<labels.Length;i++)
+            {
+                var index = i;
+                <div class="rating">
+                    <span>@labels[index]</span>
+                    <MudRating SelectedValue="@ratings[index]" SelectedValueChanged="@(v=>ratings[index]=v)" />
+                </div>
+            }
+            <MudSwitch T="bool" @bind-Value="report" Color="Color.Primary">Report a specific page</MudSwitch>
+            @if (report)
+            {
+                <MudNumericField T="int" Label="Page number" @bind-Value="number" Min="1" Max="Pages" />
+            }
+            <MudTextField T="string" Label="Optional comment" @bind-Value="comment" MaxLength="1000" Lines="2" />
+            @if (failed) { <MudAlert Severity="Severity.Warning">Unable to save. Please try again.</MudAlert> }
+            <MudButton Class="mt-3" Variant="Variant.Filled" Color="Color.Primary" FullWidth Disabled="@(saving || ratings.Contains(0))" OnClick="Save">Send feedback</MudButton>
+        }
+    </aside>
+}
+@code {
+    [Parameter] public Guid Session { get; set; }
+    [Parameter] public int Pages { get; set; }
+    private string Root => $"/api/admin/reader-translations/{Session}";
+    private readonly string[] labels = ["Naturalness","Readability","Coherence","Bubble placement"];
+    private readonly int[] ratings = new int[4];
+    private string? comment;
+    private bool report, closed, saving, expanded, failed;
+    private int number = 1;
+    protected override async Task OnInitializedAsync()
+    {
+        try { await Api.SendAsync<bool,bool>(HttpMethod.Post,Root+"/finish",true); }
+        catch (HttpRequestException) { }
+    }
+    private async Task Save()
+    {
+        saving = true;
+        try
+        {
+            closed = await Api.SendAsync<TranslationReview,bool>(HttpMethod.Post,Root+"/review",
+                new(ratings[0],ratings[1],ratings[2],ratings[3],comment,report ? number : null));
+        }
+        catch (HttpRequestException) { }
+        finally { saving=false; failed=!closed; }
+    }
+}

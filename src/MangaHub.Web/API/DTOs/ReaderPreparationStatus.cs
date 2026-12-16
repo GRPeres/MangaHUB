@@ -19,4 +19,6 @@ public sealed record ReaderPreparationStatus(
     ReaderChapterJump? ChapterJump = null,
     bool IsMangaDexUnavailable = false,
     string FallbackReaderUrl = "",
-    bool OpenExternalReader = false);
+    bool OpenExternalReader = false,
+    string? TranslationOffer = null,
+    bool TranslationPending = false);

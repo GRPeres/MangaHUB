@@ -10,6 +10,43 @@ namespace MangaHub.Api.Tests;
 public sealed class ReaderServiceTests
 {
     [Fact]
+    public async Task TranslatedReaderChecksNativeChaptersBeforeContinuingForeignSource()
+    {
+        await using var db = TestDb.Create();
+        var user = Guid.NewGuid();
+        var entry = new MangaEntry { Title="Translation", MangaDexId="beta" };
+        var series = new MangaSeries { Title="Translation", Source="mangadex-cache", ExternalId="beta" };
+        var current = new MangaChapter { Series=series, SourceId="one-es", ChapterNumber="1", Language="es", PageCount=1 };
+        db.Chapters.Add(current);
+        db.UserMangaEntries.Add(new UserMangaEntry { UserId=user, MangaEntry=entry, CurrentChapter="1", ReadingStatus="reading" });
+        await db.SaveChangesAsync();
+        var source = new FakeMangaDexSource();
+        source.Chapters.AddRange([new("two-es","2","",1,"es"),new("two-pt","2","",1,"pt-br")]);
+        source.Pages["two-pt"] = [new(0,"https://example.org/1.jpg")];
+        var service = CreateReaderService(db,new FakeArchiveReader(),"library",source,new FakeMangaDexChapterCache());
+        var launch = await service.PrepareMangaDexChapterAsync(user,entry.Id,current.Id,null,"en,pt-br",false,false,default,nativeOnly:true);
+        Assert.Contains("language=pt-br",launch!.ReaderUrl);
+        Assert.Equal("two-pt",db.Chapters.Single(c=>c.Id==launch.CachedChapterId).SourceId);
+    }
+
+    [Fact]
+    public async Task NewTitleOffersReadableAlternativesStartingWithEarliestChapter()
+    {
+        await using var db = TestDb.Create();
+        var user = Guid.NewGuid();
+        var entry = new MangaEntry { Title="Translation", MangaDexId="beta" };
+        db.UserMangaEntries.Add(new UserMangaEntry { UserId=user, MangaEntry=entry, CurrentChapter="", ReadingStatus="planned" });
+        await db.SaveChangesAsync();
+        var source = new FakeMangaDexSource();
+        source.Chapters.AddRange([new("four","4","",1,"es"),new("one","1","",1,"ja"),new("ad","0","",0,"de")]);
+        var service = CreateReaderService(db,new FakeArchiveReader(),"library",source,new FakeMangaDexChapterCache());
+        var missing = await Assert.ThrowsAsync<ReaderService.MangaDexLanguageFallbackRequiredException>(
+            ()=>service.PrepareMangaDexChapterAsync(user,entry.Id,null,null,"en",false,false,default));
+        Assert.Equal(["ja","es"],missing.Languages);
+        Assert.Equal("planned",db.UserMangaEntries.Single().ReadingStatus);
+    }
+
+    [Fact]
     public async Task GetReadOptionsAsync_ReturnsMangaDexAndLocalOptionsForShelfEntry()
     {
         await using var db = TestDb.Create();
@@ -1117,7 +1154,7 @@ public sealed class ReaderServiceTests
         Assert.Equal("91", launch.CurrentChapter);
     }
 
-    private static ReaderService CreateReaderService(
+    internal static ReaderService CreateReaderService(
         MangaHub.Infrastructure.Data.MangaHubDbContext db,
         FakeArchiveReader archive,
         string libraryPath,

@@ -27,6 +27,8 @@ services:
       MangaHub__MangaDexCachePath: /tmp/staging-cache
       MangaHub__Extraction__Enabled: 'true'
       MangaHub__Extraction__TranslationEnabled: ${LAB_TRANSLATE:-false}
+      MangaHub__Extraction__Beta__Enabled: ${LAB_READER_BETA:-false}
+      MangaHub__Extraction__Beta__DailyPages: ${LAB_READER_PAGES:-50}
       MangaHub__IssueProposals__Model: ${LAB_MODEL:-}
       MangaHub__IssueProposals__ChatGptCredentialFile: /lab-auth/chatgpt.json
       MangaHub__Extraction__Token: ${LAB_OCR_TOKEN:?set a dedicated random token}

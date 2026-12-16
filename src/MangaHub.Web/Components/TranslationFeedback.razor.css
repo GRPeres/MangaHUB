@@ -1,0 +1,3 @@
+.review {position:fixed;bottom:4.5rem;right:1rem;max-width:calc(100% - 2rem);background:var(--mud-palette-surface);border:1px solid var(--mud-palette-divider);border-radius:8px;padding:.4rem .8rem;max-height:70dvh;overflow:auto;z-index:12;box-shadow:var(--mud-elevation-4)}
+.head,.rating {display:flex;align-items:center;justify-content:space-between;gap:.5rem;flex-wrap:wrap}
+.rating {padding:.45rem 0;border-top:1px solid var(--mud-palette-divider);font-size:.9rem}

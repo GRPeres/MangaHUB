@@ -162,6 +162,10 @@
             <MudStack Spacing="3">
                 <MudText id="language-fallback-title" Typo="Typo.h2">Chapter available in another language</MudText>
                 <MudText Typo="Typo.body1">MangaDex does not have an exact @LanguageLabel(PreferredLanguage) match for this chapter, but it is available in another language.</MudText>
+                @if (translationOffer != null)
+                {
+                    <TranslationPreference Offer="@translationOffer" Accepted="EnableTranslation" />
+                }
                 <MudSelect T="string" @bind-Value="fallbackLanguage" Label="Continue in" Variant="Variant.Outlined">
                     @foreach (var language in fallbackLanguages)
                     {
@@ -301,6 +305,8 @@
     private Guid? languageFallbackEntryId;
     private List<string> fallbackLanguages = [];
     private string fallbackLanguage = "";
+    private string? translationOffer, fallbackChapter;
+    private bool translateJump;
     private string languageFallbackExternalReaderUrl = "";
     private bool confirmLanguageFallbackRemoval;
     private Guid? chapterMatchEntryId;
@@ -695,6 +701,7 @@
                     if (completedPreparation?.ChapterJump is not null)
                     {
                         chapterJumpEntryId = entryId;
+                        translateJump = completedPreparation.TranslationPending;
                         chapterJump = completedPreparation.ChapterJump;
                         return;
                     }
@@ -707,6 +714,8 @@
                     if (completedPreparation?.AvailableLanguages is { Count: > 0 })
                     {
                         languageFallbackEntryId = entryId;
+                        translationOffer = completedPreparation.TranslationOffer;
+                        fallbackChapter = requestedChapter;
                         fallbackLanguages = completedPreparation.AvailableLanguages;
                         fallbackLanguage = fallbackLanguages[0];
                         languageFallbackExternalReaderUrl = completedPreparation.FallbackReaderUrl;
@@ -884,6 +893,13 @@
 
     private void ShowWarning(string text) => Messages.Warning(text);
 
+    private async Task EnableTranslation()
+    {
+        if (languageFallbackEntryId is not { } id) return;
+        CancelLanguageFallback();
+        await Read(id, requestedChapter:fallbackChapter, route:ReaderRoute.MangaDex);
+    }
+
     private void CancelLanguageFallback()
     {
         languageFallbackEntryId = null;
@@ -966,7 +982,7 @@
 
         var language = chapterJump.Language;
         CancelChapterJump();
-        await Read(entryId, language, allowLanguageFallback: true, allowChapterJump: true, route: ReaderRoute.MangaDex);
+        await Read(entryId, translateJump ? null : language, allowLanguageFallback: !translateJump, allowChapterJump: true, route: ReaderRoute.MangaDex);
     }
 
     private async Task ReadChapterJumpAlternative(string language)

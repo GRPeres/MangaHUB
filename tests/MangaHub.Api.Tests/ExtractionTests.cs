@@ -11,6 +11,26 @@ namespace MangaHub.Api.Tests;
 public sealed class ExtractionTests
 {
     [Fact]
+    public void TranslationTargetsKeepSupportedAccountOrder()
+    {
+        Assert.Equal(["pt-BR","en","es"], ReaderTranslations.Targets("zh, PT-br, en, es, EN"));
+        Assert.Empty(ReaderTranslations.Targets("ko,zh"));
+    }
+
+    [Fact]
+    public void ReviewRequiresFourScoresAndAnExistingPage()
+    {
+        var review = new TranslationReview(1,2,4,5,"",null);
+        Assert.True(ReaderTranslations.Valid(review,10));
+        Assert.True(ReaderTranslations.Valid(review with { ProblemPage=10 },10));
+        Assert.False(ReaderTranslations.Valid(review with { ProblemPage=11 },10));
+        Assert.False(ReaderTranslations.Valid(review with { ProblemPage=0 },10));
+        Assert.False(ReaderTranslations.Valid(review with { Naturalness=0 },10));
+        Assert.False(ReaderTranslations.Valid(review with { Placement=6 },10));
+        Assert.False(ReaderTranslations.Valid(review with { Comment=new string('a',1001) },10));
+    }
+
+    [Fact]
     public void MixedResponseRequiresExplicitSkips()
     {
         var lines = LabTranslator.Parse("""[{"page":0,"id":1,"translation":"Oi!"},{"page":0,"id":2,"skip":"unreadable"}]""", [(0,1),(0,2)]);
@@ -207,7 +227,8 @@ public sealed class ExtractionTests
             db.Chapters.Add(chapter);
             await db.SaveChangesAsync();
             var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
-            { ["MangaHub:Extraction:CachePath"] = root.FullName }).Build();
+            { ["MangaHub:Extraction:CachePath"] = root.FullName,
+              ["MangaHub:MangaDexCachePath"] = Path.Combine(root.FullName,"reader") }).Build();
             var repo = new ExtractionRepository(db, config);
             Assert.Empty(await repo.Inventory(default));
             await Assert.ThrowsAsync<FileNotFoundException>(() => repo.Read(chapter.Id, 0, default));
@@ -223,7 +244,11 @@ public sealed class ExtractionTests
             await Assert.ThrowsAsync<InvalidDataException>(() => CbzArchiveReader.ReadPageAsync(path, 0, 0, default));
             Assert.True(Assert.Single(await repo.Inventory(default)).Archived);
             var first = await repo.Read(chapter.Id, 0, default);
+            await Assert.ThrowsAsync<FileNotFoundException>(()=>repo.Read(chapter.Id,0,default,reader:true));
+            var readerPath = Path.Combine(root.CreateSubdirectory("reader/mangadex/data-saver/foo").FullName, "bar.cbz");
+            File.Copy(path, readerPath);
             Write(2);
+            Assert.Equal(first.Page,(await repo.Read(chapter.Id,0,default,reader:true)).Page);
             var second = await repo.Read(chapter.Id, 0, default);
             Assert.NotEqual(ExtractionRepository.ResultKey(first.Page), ExtractionRepository.ResultKey(second.Page));
             Assert.Null(chapter.LastReaderOpenedAt);

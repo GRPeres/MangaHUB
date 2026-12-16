@@ -1,0 +1,88 @@
+@page "/admin/translation-beta"
+@using MangaHub.Core.Dto
+@inject MangaHub.Web.API.ApiHttpClient Api
+<PageTitle>Translation beta</PageTitle>
+<MudStack Spacing="3">
+    <MudStack Row AlignItems="AlignItems.Center">
+        <MudText Typo="Typo.h4">Translation beta</MudText>
+        <MudSpacer />
+        <MudIconButton Icon="@Icons.Material.Filled.Refresh" OnClick="Load" aria-label="Refresh" />
+        <MudIconButton Icon="@Icons.Material.Filled.Close" Href="/admin/operations" aria-label="Close"/>
+    </MudStack>
+    @if (error) { <MudAlert Severity="Severity.Warning">Beta unavailable. Check administrator access and server configuration.</MudAlert> }
+    @if (stats != null)
+    {
+        <MudPaper Class="pa-4" Outlined Elevation="0">
+            <MudStack Spacing="2">
+                <MudSwitch T="bool" @bind-Value="enabled" Color="Color.Primary">Allow beta translations</MudSwitch>
+                <MudGrid>
+                    <MudItem xs="12" sm="6">
+                        <MudNumericField T="int" Label="Daily page budget (UTC)" Min="0" Max="10000" @bind-Value="limit" />
+                    </MudItem>
+                    <MudItem xs="12" sm="6">
+                        <MudSelect T="string" Label="Translation mode" @bind-Value="mode">
+                            @foreach (var option in new[]{"text","hybrid","image"})
+                            {
+                                <MudSelectItem T="string" Value="@option">@option</MudSelectItem>
+                            }
+                        </MudSelect>
+                    </MudItem>
+                </MudGrid>
+                <MudStack Row AlignItems="AlignItems.Center">
+                    <MudText>@stats.Used / @stats.Policy.DailyPages pages used today</MudText>
+                    <MudSpacer/>
+                    <MudButton OnClick="Save" Variant="Variant.Filled" Color="Color.Primary">Save</MudButton>
+                </MudStack>
+            </MudStack>
+        </MudPaper>
+        @foreach (var g in stats.Groups)
+        {
+            <MudPaper Class="pa-4" Outlined Elevation="0">
+                <MudText Typo="Typo.h6">@g.Version</MudText>
+                <MudText>@g.Finished / @g.Started chapters finished · @g.Abandoned incomplete after 24h · @g.Reviews reviews</MudText>
+                <MudText>@g.Generated pages generated · @g.CacheHits reused · @g.Failures failed · @g.Fallbacks text recoveries</MudText>
+                <MudText>@((g.AverageMs/1000).ToString("0.0")) s/page · @g.Tokens reported tokens · @g.UnknownUsage unmetered requests</MudText>
+                @for (var i=0;i<g.Ratings.Length;i++)
+                {
+                    <MudText Class="mt-2">@labels[i] · @g.Ratings[i].ToString("0.0") / 5</MudText>
+                    <MudProgressLinear Color="Color.Primary" Value="@(g.Ratings[i]*20)" />
+                }
+            </MudPaper>
+        }
+        @if (stats.Groups.Length == 0) { <MudText>No translated chapters yet.</MudText> }
+        @foreach (var report in stats.Reports)
+        {
+            <MudPaper Class="pa-4" Outlined Elevation="0">
+                <MudText Typo="Typo.h6">@report.Title · Ch. @report.Chapter @(report.Review.ProblemPage is int p ? $" · Page {p}" : "")</MudText>
+                <MudText Typo="Typo.caption">@report.Version</MudText>
+                <MudText>@report.Review.Comment</MudText>
+            </MudPaper>
+        }
+    }
+</MudStack>
+@code {
+    private const string Root = "/api/admin/reader-translations";
+    private MangaHub.Core.Dto.TranslationDashboard? stats;
+    private string[] labels = ["Naturalness","Readability","Coherence","Bubble placement"];
+    private bool enabled, error;
+    private int limit;
+    private string mode = "hybrid";
+    protected override Task OnInitializedAsync() => Load();
+    private Task Load() => Update(false);
+    private Task Save() => Update(true);
+    private async Task Update(bool save)
+    {
+        try
+        {
+            var result = save ? await Api.SendAsync<TranslationPolicy,MangaHub.Core.Dto.TranslationDashboard>(HttpMethod.Post,Root+"/policy",new(enabled,limit,mode))
+                : await Api.GetAsync<MangaHub.Core.Dto.TranslationDashboard>(Root+"/dashboard");
+            error = result == null;
+            if (result == null) return;
+            stats=result;
+            enabled=result.Policy.Enabled;
+            limit=result.Policy.DailyPages;
+            mode=result.Policy.Mode;
+        }
+        catch (HttpRequestException) { error=true; }
+    }
+}

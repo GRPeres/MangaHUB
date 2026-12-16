@@ -67,7 +67,7 @@ public sealed class ReaderService(
         bool updateReadingProgress = true,
         string? requestedChapter = null,
         string imageQuality = "original",
-        Action<ReaderLaunchResponse>? onPlayable = null)
+        Action<ReaderLaunchResponse>? onPlayable = null, bool nativeOnly = false)
     {
         var shelfEntry = await shelf.GetWithMangaAsync(userId, entryId, cancellationToken);
         if (shelfEntry?.MangaEntry is null)
@@ -111,7 +111,7 @@ public sealed class ReaderService(
                 preferredLanguages,
                 afterCachedChapterId is not null,
                 quality,
-                current.Language);
+                nativeOnly ? null : current.Language);
             if (cachedChapter is not null
                 && afterCachedChapterId is not null
                 && IsChapterJump(current.ChapterNumber, cachedChapter.ChapterNumber))
@@ -121,7 +121,7 @@ public sealed class ReaderService(
                     current.ChapterNumber,
                     preferredLanguages,
                     cancellationToken,
-                    current.Language);
+                    nativeOnly ? null : current.Language);
                 if (remoteCandidate is not null && ShouldPreferRemoteCandidate(remoteCandidate, cachedChapter, preferredLanguages))
                 {
                     sourceChapter = remoteCandidate;
@@ -136,7 +136,7 @@ public sealed class ReaderService(
                         current.ChapterNumber,
                         preferredLanguages,
                         cancellationToken,
-                        current.Language)
+                        nativeOnly ? null : current.Language)
                     : await FindPreviousMangaDexChapterBeforeNumberAsync(mangaDexId, current.ChapterNumber, preferredLanguages, cancellationToken);
                 if (sourceChapter is null)
                 {
@@ -266,6 +266,13 @@ public sealed class ReaderService(
                 {
                     throw new MangaDexUnavailableException();
                 }
+            }
+            if (isInitialTrackedChapterSelection && !allowLanguageFallback &&
+                string.IsNullOrWhiteSpace(shelfEntry.CurrentChapter) && allChapters is { Count: > 0 })
+            {
+                var alternatives = allChapters.Where(c => c.PageCount > 0).OrderBy(c => c.Number, ChapterNumberComparer.Instance)
+                    .Select(c => NormalizeLanguage(c.Language)).Distinct().ToList();
+                if (alternatives.Count > 0) throw new MangaDexLanguageFallbackRequiredException(alternatives);
             }
 
             // The normal release sync and the reader both use page-bearing MangaDex chapters,
@@ -469,7 +476,7 @@ public sealed class ReaderService(
         var launch = new ReaderLaunchResponse(
             $"/reader/{cachedChapter.Id}/{cachedChapter.PageCount}?entryId={entry.Id}&chapter={Uri.EscapeDataString(cachedChapter.ChapterNumber)}&source=mangadex&language={Uri.EscapeDataString(resolvedLanguage)}&quality={quality}{ReaderModeQuery(entry)}",
             cachedChapter.ChapterNumber,
-            cachedChapter.PageCount);
+            cachedChapter.PageCount) { CachedChapterId = cachedChapter.Id };
         onPlayable?.Invoke(launch);
         if (pendingArchive is not null)
         {
@@ -707,11 +714,11 @@ public sealed class ReaderService(
     private async Task<List<string>> FindAvailableLanguagesAfterNumberAsync(string mangaDexId, string currentChapterNumber, IReadOnlyList<string> preferredLanguages, CancellationToken cancellationToken)
     {
         return (await sources.Get("mangadex").GetChaptersAsync(mangaDexId, null, cancellationToken))
-            .Where(chapter => !LanguagePreferences.Contains(preferredLanguages, chapter.Language))
+            .Where(chapter => chapter.PageCount > 0 && !LanguagePreferences.Contains(preferredLanguages, chapter.Language))
             .Where(chapter => IsLaterChapter(chapter.Number, currentChapterNumber))
+            .OrderBy(chapter => chapter.Number, ChapterNumberComparer.Instance)
             .Select(chapter => NormalizeLanguage(chapter.Language))
             .Distinct(StringComparer.OrdinalIgnoreCase)
-            .Order(StringComparer.OrdinalIgnoreCase)
             .ToList();
     }
 
@@ -738,17 +745,17 @@ public sealed class ReaderService(
     private async Task<List<string>> FindAvailableLanguagesBeforeNumberAsync(string mangaDexId, string currentChapterNumber, IReadOnlyList<string> preferredLanguages, CancellationToken cancellationToken)
     {
         return (await sources.Get("mangadex").GetChaptersAsync(mangaDexId, null, cancellationToken))
-            .Where(chapter => !LanguagePreferences.Contains(preferredLanguages, chapter.Language))
+            .Where(chapter => chapter.PageCount > 0 && !LanguagePreferences.Contains(preferredLanguages, chapter.Language))
             .Where(chapter => IsEarlierChapter(chapter.Number, currentChapterNumber))
+            .OrderByDescending(chapter => chapter.Number, ChapterNumberComparer.Instance)
             .Select(chapter => NormalizeLanguage(chapter.Language))
             .Distinct(StringComparer.OrdinalIgnoreCase)
-            .Order(StringComparer.OrdinalIgnoreCase)
             .ToList();
     }
 
     private async Task<List<string>> FindAvailableLanguagesForChapterAsync(string mangaDexId, string currentChapterNumber, IReadOnlyList<string> preferredLanguages, CancellationToken cancellationToken) =>
         (await sources.Get("mangadex").GetChaptersAsync(mangaDexId, null, cancellationToken))
-            .Where(chapter => !LanguagePreferences.Contains(preferredLanguages, chapter.Language))
+            .Where(chapter => chapter.PageCount > 0 && !LanguagePreferences.Contains(preferredLanguages, chapter.Language))
             .Where(chapter => HasExactChapter([chapter], currentChapterNumber))
             .Select(chapter => NormalizeLanguage(chapter.Language))
             .Distinct(StringComparer.OrdinalIgnoreCase)

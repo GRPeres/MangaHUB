@@ -1,0 +1,168 @@
+using System.IO.Compression;
+using System.Net.Http.Json;
+using MangaHub.Api.Repositories;
+using MangaHub.Api.Services;
+using MangaHub.Core.Dto;
+using MangaHub.Core.Models;
+using MangaHub.Infrastructure.Data;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+
+namespace MangaHub.Api.Tests;
+
+public sealed class ReaderTranslationIntegrationTests
+{
+    private sealed class LocalProvider : HttpMessageHandler, IHttpClientFactory
+    {
+        public int Calls;
+        public HttpClient CreateClient(string name) => new(this, false);
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            if (request.RequestUri!.Host == "mangahub-ocr")
+                return Task.FromResult(new HttpResponseMessage
+                {
+                    Content = JsonContent.Create(new LabOutput(100, 100,
+                    [new(1, [.1, .1, .2, .2], "Hello", 1, "dialogue", .99)], 10, 20, false))
+                });
+            Calls++;
+            return Task.FromResult(new HttpResponseMessage { Content = new StringContent("""
+                data: {"type":"response.output_text.delta","delta":"[{\"page\":0,\"id\":1,\"translation\":\"Oi!\"}]"}
+                data: {"type":"response.completed","response":{"usage":{"input_tokens":10,"output_tokens":2}}}
+                """) });
+        }
+    }
+
+    private sealed class PostgresFact : FactAttribute
+    {
+        public PostgresFact()
+        {
+            if (Environment.GetEnvironmentVariable("MH_BETA_TEST_PASSWORD") == null)
+                Skip = "Requires the disposable loopback PostgreSQL fixture.";
+        }
+    }
+
+    [PostgresFact]
+    public async Task ReaderBetaIsOptInReusesBubblesAndHonorsBudgetAndSessionOwnership()
+    {
+        var connection = new Npgsql.NpgsqlConnectionStringBuilder
+        {
+            Host = "127.0.0.1",
+            Port = 15484,
+            Username = "postgres",
+            Database = "mh_beta_test",
+            Password = Environment.GetEnvironmentVariable("MH_BETA_TEST_PASSWORD")
+        };
+        await using var db = new MangaHubDbContext(new DbContextOptionsBuilder<MangaHubDbContext>()
+            .UseNpgsql(connection.ConnectionString).Options);
+        Assert.True(await db.Database.EnsureCreatedAsync());
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            var credential = Path.Combine(root.FullName, "fake.json");
+            await File.WriteAllTextAsync(credential, """{"access_token":"fake","expires_at":"2099-01-01T00:00:00Z"}""");
+            var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["MangaHub:MangaDexCachePath"] = root.FullName,
+                ["MangaHub:Extraction:Enabled"] = "true",
+                ["MangaHub:Extraction:TranslationEnabled"] = "true",
+                ["MangaHub:Extraction:Token"] = new string('a', 32),
+                ["MangaHub:Extraction:Beta:Enabled"] = "true",
+                ["MangaHub:Extraction:Beta:DailyPages"] = "1",
+                ["MangaHub:IssueProposals:ChatGptCredentialFile"] = credential,
+                ["MangaHub:IssueProposals:Model"] = "fake"
+            }).Build();
+            using var local = new LocalProvider();
+            var repo = new ExtractionRepository(db, config);
+            await repo.Initialize(default);
+            using var worker = new ExtractionWorker(null!, local, config, NullLogger<ExtractionWorker>.Instance);
+            var service = new ReaderTranslations(repo, db, new(repo, new(config, local), config), worker, config);
+            var a = new MangaUser { Username = "first", Role = "admin", PreferredLanguage = "pt-br" };
+            var b = new MangaUser { Username = "second", Role = "admin", PreferredLanguage = "fr,pt-br" };
+            var test = new MangaUser { Username = "temporary", Role = "test" };
+            db.Users.AddRange(a, b, test);
+            var c = new MangaChapter
+            {
+                Series = new MangaSeries { Title = "Test", Source = "mangadex-cache", ExternalId = "foo" },
+                ChapterNumber = "1",
+                SourceId = "bar",
+                PageCount = 2,
+                Language = "en"
+            };
+            db.Chapters.Add(c);
+            await db.SaveChangesAsync();
+            using (var zip = ZipFile.Open(Path.Combine(root.CreateSubdirectory("mangadex/foo").FullName, "bar.cbz"), ZipArchiveMode.Create))
+                foreach (var name in new[] { "01.jpg", "02.jpg" })
+                {
+                    using var stream = zip.CreateEntry(name).Open();
+                    stream.WriteByte(42);
+                }
+            Assert.False((await service.Settings(test.Id, default)).Available);
+            Assert.False((await service.Settings(a.Id, default)).Enabled);
+            db.MediaTypes.Add(new MediaType { Code = "unspecified", Label = "Unspecified" });
+            await db.SaveChangesAsync();
+            var manga = new MangaEntry { Title = "Test", MangaDexId = "foo" };
+            db.UserMangaEntries.Add(new UserMangaEntry { UserId = a.Id, MangaEntry = manga, ReadingStatus = "planned", CurrentChapter = "" });
+            await db.SaveChangesAsync();
+            var source = new FakeMangaDexSource();
+            source.Chapters.Add(new("bar", "1", "", 2, "en"));
+            source.Pages["bar"] = [new(0, "https://example.org/1.jpg"), new(1, "https://example.org/2.jpg")];
+            var reader = ReaderServiceTests.CreateReaderService(db, new FakeArchiveReader(), root.FullName, source);
+            using var services = new ServiceCollection().AddSingleton(service).AddSingleton(reader).BuildServiceProvider();
+            var jobs = new ReaderPreparationService(services.GetRequiredService<IServiceScopeFactory>(), new(),
+                NullLogger<ReaderPreparationService>.Instance);
+            async Task<ReaderPreparationStatus> Prepare()
+            {
+                var job = jobs.Start(a.Id, manga.Id, null, null, a.PreferredLanguage, false, false);
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                while (!job.IsComplete)
+                {
+                    await Task.Delay(20, timeout.Token);
+                    job = jobs.Get(job.JobId, a.Id)!;
+                }
+                return job;
+            }
+            var offered = await Prepare();
+            Assert.Equal("pt-BR", offered.TranslationOffer);
+            Assert.Equal(["en"], offered.AvailableLanguages);
+            var declined = await Prepare();
+            Assert.Null(declined.TranslationOffer);
+            Assert.Equal(["en"], declined.AvailableLanguages);
+            Assert.Equal(0, local.Calls);
+            async Task<Guid> Launch(MangaUser reader)
+            {
+                await service.Put("preference", reader.Id.ToString(), true, default);
+                var settings = await service.Settings(reader.Id, default);
+                Assert.True(settings.Enabled);
+                var result = await service.Attach(reader.Id, new("/reader?test=1", "1", 2) { CachedChapterId = c.Id }, settings.Targets, default);
+                Assert.EndsWith("&target=pt-BR", result.ReaderUrl);
+                return Guid.Parse(result.ReaderUrl.Split("&translation=")[1].Split('&')[0]);
+            }
+            await service.Put("preference", a.Id.ToString(), true, default);
+            var automatic = await Prepare();
+            Assert.Null(automatic.AvailableLanguages);
+            Assert.NotNull(automatic.Launch);
+            Assert.Equal(c.Id, automatic.Launch.CachedChapterId);
+            var first = Guid.Parse(automatic.Launch.ReaderUrl.Split("&translation=")[1].Split('&')[0]);
+            Assert.Null(await service.Page(b.Id, first, c.Id, 0, default));
+            var page = await service.Page(a.Id, first, c.Id, 0, default);
+            Assert.Equal("Oi!", Assert.Single(page!.Bubbles).Text);
+            var second = await Launch(b);
+            Assert.NotNull(await service.Page(b.Id, second, c.Id, 0, default));
+            await Assert.ThrowsAsync<ArgumentException>(() => service.Page(b.Id, second, c.Id, 1, default));
+            Assert.Equal(1, local.Calls);
+            Assert.False(await service.Finish(b.Id, first, null, default));
+            Assert.True(await service.Finish(a.Id, first, new(5, 4, 3, 2, "small", 1), default));
+            var dashboard = await service.Dashboard(default);
+            var group = Assert.Single(dashboard.Groups);
+            Assert.Equal((2, 1, 1, 1, 1, 12L), (group.Started, group.Finished, group.Reviews, group.Generated, group.CacheHits, group.Tokens));
+            Assert.Equal(1, dashboard.Used);
+            await service.Put("preference", b.Id.ToString(), false, default);
+            Assert.Null(await service.Page(b.Id, second, c.Id, 0, default));
+            await service.Put("policy", "current", new TranslationPolicy(false, 50, "text"), default);
+            Assert.Null(await service.Page(a.Id, first, c.Id, 0, default));
+        }
+        finally { root.Delete(true); }
+    }
+}

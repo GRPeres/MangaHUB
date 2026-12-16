@@ -1,5 +1,16 @@
 namespace MangaHub.Core.Dto;
 
+public record BetaSettings(bool Available, bool Enabled, string[] Targets, string? PreferredLanguages = null);
+public record TranslationPolicy(bool Enabled, int DailyPages, string Mode);
+public record ReaderBubble(double[] Bounds, string Text);
+public record ReaderTranslation(string Target, int Width, int Height, ReaderBubble[] Bubbles, bool Fallback);
+public record TranslationReview(int Naturalness, int Readability, int Coherence, int Placement,
+    string? Comment, int? ProblemPage);
+public record TranslationGroup(string Version, int Started, int Finished, int Abandoned, int Reviews,
+    double[] Ratings, int Generated, int CacheHits, int Failures, int Fallbacks, double AverageMs, long Tokens, int UnknownUsage);
+public record TranslationReport(string Title, string Chapter, string Version, TranslationReview Review);
+public record TranslationDashboard(TranslationPolicy Policy, int Used, TranslationGroup[] Groups, TranslationReport[] Reports);
+
 public record LabChapter(Guid Id, string Series, string Title, string Number, string Language,
     string Quality, int Pages, bool Archived, string[] Engines);
 public record LabRequest(Guid ChapterId, int PageIndex, string Mode, string Engine, string Direction = "auto");

@@ -41,6 +41,7 @@
 
         @if (IsReadingSection)
         {
+            @if (IsAdmin) { <TranslationPreference /> }
             <MudPaper Class="pa-4" Elevation="0" Outlined="true">
                 <MudStack Spacing="2">
                     <MudText Typo="Typo.h2">Reading language order</MudText>

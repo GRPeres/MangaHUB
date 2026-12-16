@@ -180,19 +180,43 @@ public sealed class ReaderPreparationService(
                 }));
 
             Update(jobId, status => status with { Stage = "Finding a readable MangaDex chapter", Progress = 4 });
-            var launch = await reader.PrepareMangaDexChapterAsync(
-                userId,
-                entryId,
-                afterCachedChapterId,
-                beforeCachedChapterId,
-                language,
-                allowLanguageFallback,
-                allowChapterJump,
-                CancellationToken.None,
-                progress,
-                requestedChapter: requestedChapter,
-                imageQuality: imageQuality,
-                onPlayable: playable => Update(jobId, status => status with { Launch = playable }));
+            var beta = scope.ServiceProvider.GetService<ReaderTranslations>();
+            BetaSettings? settings = null;
+            if (!allowLanguageFallback && beta?.Configured == true)
+            {
+                try { settings = await beta.Settings(userId, CancellationToken.None); }
+                catch (Exception ex) { logger.LogWarning(ex,"Translation settings unavailable"); }
+            }
+            // A translated chapter's source is not a new account language preference.
+            if (settings is { Available:true, Enabled:true, PreferredLanguages: { } preferred } && requestedChapter == null)
+                language = preferred;
+            ReaderLaunchResponse? launch;
+            try
+            {
+                launch = await reader.PrepareMangaDexChapterAsync(
+                    userId, entryId, afterCachedChapterId, beforeCachedChapterId, language,
+                    allowLanguageFallback, allowChapterJump, CancellationToken.None, progress,
+                    requestedChapter: requestedChapter, imageQuality: imageQuality,
+                    onPlayable: playable => Update(jobId, status => status with { Launch = playable }),
+                    nativeOnly: settings is { Available:true, Enabled:true });
+            }
+            catch (ReaderService.MangaDexLanguageFallbackRequiredException missing) when (settings is { Available:true })
+            {
+                var source = missing.Languages.FirstOrDefault(l => Repositories.ExtractionRepository.Engines(l).Length > 0);
+                if (source == null) throw;
+                if (!settings.Enabled)
+                {
+                    if (await beta!.Offer(userId,CancellationToken.None))
+                        Update(jobId, status => status with { TranslationOffer = settings.Targets[0] });
+                    throw;
+                }
+                Update(jobId,status=>status with { Stage="Preparing machine translation", TranslationPending=true });
+                launch = await reader.PrepareMangaDexChapterAsync(userId,entryId,afterCachedChapterId,beforeCachedChapterId,
+                    source,true,allowChapterJump,CancellationToken.None,progress,requestedChapter:requestedChapter,
+                    imageQuality:imageQuality,nativeOnly:true);
+                if (launch == null) throw;
+                launch = await beta!.Attach(userId,launch,settings.Targets,CancellationToken.None);
+            }
 
             if (launch is null)
             {

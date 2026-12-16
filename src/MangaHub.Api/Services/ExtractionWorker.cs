@@ -90,6 +90,37 @@ public sealed class ExtractionWorker(IServiceScopeFactory scopes, IHttpClientFac
     }
 
     private sealed class LabException(string message) : Exception(message);
+
+    public async Task<LabOutput> Infer(byte[] image, string language, string direction, string engine,
+        CancellationToken ct, Action? waiting = null)
+    {
+        using var client = clients.CreateClient("extraction");
+        client.Timeout = TimeSpan.FromSeconds(60);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", config["MangaHub:Extraction:Token"]);
+        while (true)
+        {
+            using var body = new ByteArrayContent(image);
+            body.Headers.Add("Reading-Direction", direction);
+            body.Headers.Add("Chapter-Language", language);
+            using var response = await client.PostAsync("http://mangahub-ocr:8094/" + engine, body, ct);
+            if ((int)response.StatusCode == 429)
+            {
+                waiting?.Invoke();
+                await Task.Delay(TimeSpan.FromSeconds(10), ct);
+                continue;
+            }
+            if (!response.IsSuccessStatusCode)
+                throw new LabException((int)response.StatusCode switch
+                {
+                    403 => "OCR token rejected.",
+                    422 => "Page malformed or exceeds image limits.",
+                    503 => "OCR process stopped. Check memory and model files.",
+                    504 => "OCR page timeout.",
+                    _ => $"OCR returned HTTP {(int)response.StatusCode}."
+                });
+            return await response.Content.ReadFromJsonAsync<LabOutput>(ct) ?? throw new InvalidDataException();
+        }
+    }
     private record Item(LabChapter Chapter, int Index, string Engine, LabReference? Reference);
 
     private async Task Process(ExtractionRepository repo, LabRun run, CancellationToken ct)
@@ -121,9 +152,6 @@ public sealed class ExtractionWorker(IServiceScopeFactory scopes, IHttpClientFac
         if (jobs.Count == 0) throw new LabException("No eligible pages.");
         Current = run with { State = "Running", Total = jobs.Count };
         var samples = new List<(LabResult Result, LabReference Reference)>();
-        using var client = clients.CreateClient("extraction");
-        client.Timeout = TimeSpan.FromSeconds(60);
-        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", config["MangaHub:Extraction:Token"]);
         foreach (var item in jobs.OrderBy(i => i.Engine))
         {
             ct.ThrowIfCancellationRequested();
@@ -135,32 +163,10 @@ public sealed class ExtractionWorker(IServiceScopeFactory scopes, IHttpClientFac
             var result = (await repo.List<LabResult>("result", key, ct)).FirstOrDefault();
             if (result == null || req.Mode is "benchmark" or "measure")
             {
-                while (true)
-                {
-                    using var body = new ByteArrayContent(image.Bytes);
-                    body.Headers.Add("Reading-Direction", direction);
-                    body.Headers.Add("Chapter-Language", item.Chapter.Language);
-                    using var response = await client.PostAsync("http://mangahub-ocr:8094/" + item.Engine, body, ct);
-                    if ((int)response.StatusCode == 429)
-                    {
-                        Current = Current! with { State = "Waiting for memory" };
-                        await Task.Delay(TimeSpan.FromSeconds(10), ct);
-                        continue;
-                    }
-                    if (!response.IsSuccessStatusCode)
-                        throw new LabException((int)response.StatusCode switch
-                        {
-                            403 => "OCR token rejected.",
-                            422 => "Page malformed or exceeds image limits.",
-                            503 => "OCR process stopped. Check memory and model files.",
-                            504 => "OCR page timeout.",
-                            _ => $"OCR returned HTTP {(int)response.StatusCode}."
-                        });
-                    var output = await response.Content.ReadFromJsonAsync<LabOutput>(ct) ?? throw new InvalidDataException();
-                    result = new(page, item.Chapter.Language, item.Chapter.Quality, item.Engine, ExtractionRepository.Version, output, direction);
-                    await repo.Put("result", key, result, ct);
-                    break;
-                }
+                var output = await Infer(image.Bytes, item.Chapter.Language, direction, item.Engine, ct,
+                    () => Current = Current! with { State = "Waiting for memory" });
+                result = new(page, item.Chapter.Language, item.Chapter.Quality, item.Engine, ExtractionRepository.Version, output, direction);
+                await repo.Put("result", key, result, ct);
             }
             if (item.Reference != null) samples.Add((result, item.Reference));
             Current = Current! with { State = "Running", Done = Current.Done + 1 };
