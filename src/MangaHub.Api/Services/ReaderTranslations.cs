@@ -49,7 +49,9 @@ public sealed partial class ReaderTranslations(ExtractionRepository repo, MangaH
 
     private string Version(string source, string target, string engine, string mode) =>
         $"{source} > {target} / {Model} / {engine} {ExtractionRepository.Version} / {Prompt} / {mode}";
-    private static string CacheKey(Guid id, string version) => $"{id}/{version}/";
+    private sealed record CachedPage(ReaderTranslation Page, string? Original = null, string? Saver = null);
+    private static string SourceKey(string manga, string chapter, int pages) =>
+        $"{manga.ToLowerInvariant()}/{chapter.ToLowerInvariant()}/{pages}/";
     private static string VisitKey(Guid user, Guid session) => $"{user}/{session}";
     public async Task<ReaderLaunchResponse> Attach(Guid user, ReaderLaunchResponse launch, string[] targets, CancellationToken ct)
     {
@@ -64,6 +66,9 @@ public sealed partial class ReaderTranslations(ExtractionRepository repo, MangaH
     {
         var c = await db.Chapters.AsNoTracking().Include(x => x.Series).SingleAsync(x => x.Id == chapter, ct);
         var source = c.Language.ToLowerInvariant();
+        if (c.Series?.Source != "mangadex-cache" || string.IsNullOrWhiteSpace(c.Series.ExternalId)
+            || string.IsNullOrWhiteSpace(c.SourceId)) return null;
+        var sourceKey = SourceKey(c.Series.ExternalId, c.SourceId, c.PageCount);
         var engine = ExtractionRepository.Engines(source).FirstOrDefault();
         if (engine == null || targets.Length == 0 || targets.Contains(source, StringComparer.OrdinalIgnoreCase)) return null;
         var policy = await Policy(ct);
@@ -71,9 +76,9 @@ public sealed partial class ReaderTranslations(ExtractionRepository repo, MangaH
         var target = targets[0];
         foreach (var candidate in targets)
         {
-            var prefix = CacheKey(c.Id, Version(source, candidate, engine, policy.Mode));
+            var prefix = sourceKey + Version(source, candidate, engine, policy.Mode) + "/";
             if (await db.Database.SqlQuery<int>($"""
-                SELECT 1 AS "Value" FROM extraction_lab WHERE kind='beta-page' AND starts_with(key,{prefix}) LIMIT 1
+                SELECT 1 AS "Value" FROM extraction_lab WHERE kind='beta-source-page' AND starts_with(key,{prefix}) LIMIT 1
                 """).AnyAsync(ct)) { target = candidate; break; }
         }
         return new Visit(key, c.Id, c.Series!.Title, c.ChapterNumber, c.PageCount, source,
@@ -102,14 +107,22 @@ public sealed partial class ReaderTranslations(ExtractionRepository repo, MangaH
             var settings = await Settings(user, ct);
             if (!settings.Available || !settings.Enabled || !settings.Targets.Contains(visit.Target)
                 || (background && LanguagePreferences.Contains(LanguagePreferences.Parse(settings.PreferredLanguages), visit.Source))) return null;
-            var (page, image) = await repo.Read(chapter, index, ct, reader: true);
-            var cacheKey = CacheKey(chapter, visit.Version) + index + "/" + page.Hash;
-            var cached = await One<ReaderTranslation>("page", cacheKey, ct);
-            if (cached != null)
+            var (page, image, identity) = await repo.ReadSource(chapter, index, ct, reader: true);
+            if (visit.Pages != identity.Pages || !identity.Language.Equals(visit.Source, StringComparison.OrdinalIgnoreCase)) return null;
+            var cacheKey = SourceKey(identity.Series, identity.SourceId, identity.Pages) + visit.Version + "/" + index + "/";
+            var saver = identity.Quality == "data-saver";
+            var cached = await One<CachedPage>("source-page", cacheKey, ct);
+            var hash = saver ? cached?.Saver : cached?.Original;
+            if (cached != null && (hash == null || hash == page.Hash))
             {
+                // The first read of another encoding binds its own hash to the shared bubbles.
+                if (hash == null)
+                    await Put("source-page", cacheKey, saver ? cached with { Saver = page.Hash } : cached with { Original = page.Hash }, ct);
                 if (!background) await Put("hit", visit.Key + "/" + index, visit.Version, ct);
-                return cached;
+                return cached.Page;
             }
+            if (cached != null)
+                await repo.DeleteSourceReady(identity.Series, identity.SourceId, visit.Version, ct);
             var resultKey = ExtractionRepository.ResultKey(page) + "auto/" + visit.Engine;
             var result = (await repo.List<LabResult>("result", resultKey, ct)).FirstOrDefault();
             if (result == null)
@@ -137,7 +150,7 @@ public sealed partial class ReaderTranslations(ExtractionRepository repo, MangaH
             var bubbles = batch.Lines.Where(l => l.SkipReason == null)
                 .Select(l => new ReaderBubble(regions.Single(r => r.Id == l.Id).Bounds, l.Translation)).ToArray();
             var translation = new ReaderTranslation(visit.Target, result.Output.Width, result.Output.Height, bubbles, batch.TextFallback);
-            await Put("page", cacheKey, translation, ct);
+            await Put("source-page", cacheKey, new CachedPage(translation, saver ? null : page.Hash, saver ? page.Hash : null), ct);
             if (regions.Length > 0)
                 await Put("usage", measureKey, new Measurement(visit.Version, "ok", batch.InputTokens + batch.OutputTokens ?? -1,
                     batch.ElapsedMs, batch.TextFallback), ct);

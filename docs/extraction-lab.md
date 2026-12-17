@@ -20,6 +20,11 @@ Under Account > Reading opt in or out. The first supported language fallback
 offers enrollment; declining retains the original choices. Enrollment checks
 native languages first, then reuses matching versioned pages for the source
 chapter in preferred target order. Targets: en, pt-BR, pt, fr, es, ja.
+Translations stay in PostgreSQL across archival. The cache uses MangaDex title
+and chapter IDs, page count and index, and translation version. Original and
+Data Saver share normalized bubbles, with separate page hashes recorded on
+first use of each encoding. A change to a known hash requires a fresh translation.
+Startup imports legacy entries that still have their local chapter mapping.
 Opt-in includes background translation. Release sync already collects all languages.
 The existing prefetch job checks the next update for Reading and On hiatus,
 and the opening chapter of Planned entries. Reader look-ahead has priority over

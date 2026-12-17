@@ -67,8 +67,8 @@ public sealed class TranslationPrefetchQueue(IServiceScopeFactory scopes, ILogge
 
 public sealed partial class ReaderTranslations
 {
-    private sealed record Ready(Guid Entry, Guid Chapter, string MangaDexId, string Number, string Source,
-        string Target, string Version, string FileHash);
+    private sealed record Ready(Guid Entry, string SourceId, string MangaDexId, string Number, string Source,
+        string Target, string Version, int Pages, string Quality, string FileHash);
 
     private Task<int> Used(string prefix, CancellationToken ct) => db.Database.SqlQuery<int>($"""
         SELECT count(*)::integer AS "Value" FROM extraction_lab WHERE kind='beta-usage' AND starts_with(key,{prefix})
@@ -96,7 +96,7 @@ public sealed partial class ReaderTranslations
                          join c in db.Chapters on s.MangaEntry!.MangaDexId equals c.Series!.ExternalId
                          where s.UserId == job.User && s.MangaEntryId == job.Entry && c.Id == job.Chapter
                          select new { s.CurrentChapter, s.IsRead, s.ReadingStatus, c.FileHash, c.ChapterNumber,
-                             c.PageCount, c.Series!.ExternalId }).SingleOrDefaultAsync(ct);
+                             c.PageCount, c.Series!.ExternalId, c.SourceId, c.ImageQuality }).SingleOrDefaultAsync(ct);
         if (row == null || index < 0 || index >= row.PageCount || row.ReadingStatus is not ("reading" or "paused" or "planned")
             || (job.Priority == TranslationPriority.Planned && (row.ReadingStatus != "planned" || row.CurrentChapter != ""))
             || (row.CurrentChapter != "" && (ChapterNumberComparer.Instance.Compare(row.CurrentChapter, row.ChapterNumber) > 0
@@ -107,12 +107,13 @@ public sealed partial class ReaderTranslations
         var identity = (visit.Version, row.FileHash, visit.Pages);
         if (index == 0) job.StartedWith = identity;
         if (job.StartedWith != identity) return false;
-        var key = $"{job.User}/{job.Entry}/{job.Chapter}";
-        var ready = new Ready(job.Entry, job.Chapter, row.ExternalId, visit.Number, visit.Source, visit.Target, visit.Version, row.FileHash);
-        if (index == 0 && row.FileHash.Length > 0 && await One<Ready>("ready", key, ct) == ready) return false;
+        var key = $"{job.User}/{job.Entry}/" + SourceKey(row.ExternalId, row.SourceId, row.PageCount) + visit.Version;
+        var ready = new Ready(job.Entry, row.SourceId, row.ExternalId, visit.Number, visit.Source, visit.Target,
+            visit.Version, row.PageCount, row.ImageQuality, row.FileHash);
+        if (index == 0 && row.FileHash.Length > 0 && await One<Ready>("source-ready", key, ct) == ready) return false;
         if (await ProcessPage(job.User, visit, index, true, ct) == null) return false;
         if (index + 1 < visit.Pages) return true;
-        await Put("ready", key, ready, ct);
+        await Put("source-ready", key, ready, ct);
         return false;
     }
 
@@ -122,13 +123,14 @@ public sealed partial class ReaderTranslations
         var settings = await Settings(user, ct);
         if (!settings.Available || !settings.Enabled) return [];
         var policy = await Policy(ct);
-        var ready = (await All<Ready>("ready", user + "/", ct))
+        var ready = (await All<Ready>("source-ready", user + "/", ct))
             .Where(x => settings.Targets.Contains(x.Target) && ExtractionRepository.Engines(x.Source).FirstOrDefault() is { } engine
                 && x.Version == Version(x.Source, x.Target, engine, policy.Mode)).ToArray();
         if (ready.Length == 0) return [];
-        var ids = ready.Select(x => x.Chapter).ToArray();
-        var chapters = await db.Chapters.Where(c => ids.Contains(c.Id))
-            .Select(c => new { c.Id, c.FileHash, c.Series!.ExternalId }).ToDictionaryAsync(c => c.Id, ct);
+        var ids = ready.Select(x => x.SourceId).Distinct().ToArray();
+        var variants = await db.Chapters.Where(c => ids.Contains(c.SourceId) && c.Series!.Source == "mangadex-cache")
+            .Select(c => new { c.SourceId, c.FileHash, c.ImageQuality, c.PageCount, c.Series!.ExternalId }).ToListAsync(ct);
+        var chapters = variants.ToLookup(c => (c.ExternalId, c.SourceId));
         var entries = ready.Select(x => x.Entry).ToArray();
         var latest = await (from l in db.MangaDexLanguageLatestChapters
                             join m in db.MangaEntries on l.MangaEntryId equals m.Id
@@ -137,7 +139,8 @@ public sealed partial class ReaderTranslations
         var result = new Dictionary<Guid, decimal>();
         foreach (var item in ready)
         {
-            if (chapters.TryGetValue(item.Chapter, out var c) && c.FileHash == item.FileHash && c.ExternalId == item.MangaDexId
+            if (chapters[(item.MangaDexId, item.SourceId)].Any(c => c.PageCount == item.Pages
+                    && (c.ImageQuality != item.Quality || c.FileHash == item.FileHash))
                 && RemoteMaintenanceService.ParseChapterNumber(item.Number) is { } number
                 && latest.Any(l => l.MangaEntryId == item.Entry && l.MangaDexId == item.MangaDexId
                     && l.Language == item.Source && l.LatestChapter >= number))

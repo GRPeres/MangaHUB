@@ -17,7 +17,45 @@ public sealed class ExtractionRepository(MangaHubDbContext db, IConfiguration co
         CREATE TABLE IF NOT EXISTS extraction_lab (
             kind text NOT NULL, key text NOT NULL, data text NOT NULL,
             updated timestamptz NOT NULL DEFAULT now(), PRIMARY KEY(kind,key));
+        -- Legacy keys were local-chapter-uuid/version/page-index/page-hash.
+        -- Preserve the newest identifiable copy without parsing slashes inside version.
+        INSERT INTO extraction_lab(kind,key,data,updated)
+        SELECT 'beta-source-page',
+            lower(s."ExternalId") || '/' || lower(c."SourceId") || '/' || c."PageCount" || '/' ||
+                regexp_replace(substr(p.key,38), '/[0-9A-Fa-f]+$', '/'),
+            json_build_object('Page',p.data::json,
+                CASE WHEN c."ImageQuality" = 'data-saver' THEN 'Saver' ELSE 'Original' END,
+                right(p.key,64))::text, p.updated
+        FROM extraction_lab p
+        JOIN chapters c ON c."Id"::text = split_part(p.key,'/',1)
+        JOIN series s ON s."Id" = c."SeriesId"
+        WHERE p.kind = 'beta-page' AND s."Source" = 'mangadex-cache'
+            AND s."ExternalId" <> '' AND c."SourceId" <> ''
+            AND p.key ~ '/[0-9]+/[0-9A-Fa-f]+$' AND right(p.key,65) LIKE '/%'
+            AND NOT EXISTS (SELECT 1 FROM extraction_lab WHERE kind='migration' AND key='source-pages-1')
+        ORDER BY p.updated DESC ON CONFLICT DO NOTHING;
+        INSERT INTO extraction_lab(kind,key,data,updated)
+        SELECT 'beta-source-ready',
+            left(p.key,74) || lower(s."ExternalId") || '/' || lower(c."SourceId") || '/' ||
+                c."PageCount" || '/' || (p.data::json->>'Version'),
+            (p.data::jsonb - 'Chapter' || jsonb_build_object('SourceId',c."SourceId",
+                'Pages',c."PageCount",'Quality',c."ImageQuality"))::text, p.updated
+        FROM extraction_lab p
+        JOIN chapters c ON c."Id"::text = split_part(p.key,'/',3)
+        JOIN series s ON s."Id" = c."SeriesId"
+        WHERE p.kind='beta-ready' AND s."Source"='mangadex-cache'
+            AND s."ExternalId" = (p.data::json->>'MangaDexId')
+            AND NOT EXISTS (SELECT 1 FROM extraction_lab WHERE kind='migration' AND key='source-pages-1')
+        ON CONFLICT DO NOTHING;
+        INSERT INTO extraction_lab(kind,key,data) VALUES ('migration','source-pages-1','true') ON CONFLICT DO NOTHING;
         """, ct);
+
+    public Task DeleteSourceReady(string manga, string chapter, string version, CancellationToken ct) =>
+        db.Database.ExecuteSqlInterpolatedAsync($"""
+            DELETE FROM extraction_lab WHERE kind='beta-source-ready'
+                AND data::json->>'MangaDexId'={manga} AND data::json->>'SourceId'={chapter}
+                AND data::json->>'Version'={version}
+            """, ct);
 
     public Task Clean(CancellationToken ct) => db.Database.ExecuteSqlRawAsync("""
         DELETE FROM extraction_lab WHERE kind IN ('result','run') AND updated < now() - interval '30 days'
@@ -53,7 +91,7 @@ public sealed class ExtractionRepository(MangaHubDbContext db, IConfiguration co
         _ => []
     };
 
-    private record Source(Guid Id, string Series, string Title, string Number, string Language,
+    internal record Source(Guid Id, string Series, string Title, string Number, string Language,
         string Quality, int Pages, string SourceId);
     private IQueryable<Source> Sources(Guid? id = null) => db.Chapters.AsNoTracking().Where(c => id == null || c.Id == id)
         .Where(c => c.Series != null && c.Series.Source == "mangadex-cache")
@@ -92,12 +130,18 @@ public sealed class ExtractionRepository(MangaHubDbContext db, IConfiguration co
 
     public async Task<(LabPage Page, ArchivePage Image)> Read(Guid id, int index, CancellationToken ct, bool reader = false)
     {
+        var (page, image, _) = await ReadSource(id, index, ct, reader);
+        return (page, image);
+    }
+
+    internal async Task<(LabPage Page, ArchivePage Image, Source Identity)> ReadSource(Guid id, int index, CancellationToken ct, bool reader)
+    {
         var row = await Sources(id).SingleOrDefaultAsync(ct);
         if (row is null || index < 0 || index >= row.Pages || Find(row,reader) is not { } file)
             throw new FileNotFoundException();
         var image = await MangaHub.Infrastructure.Local.CbzArchiveReader.ReadPageAsync(file.Path, index, 16 * 1024 * 1024, ct)
             ?? throw new FileNotFoundException();
         var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(image.Bytes));
-        return (new(id, index, hash), image);
+        return (new(id, index, hash), image, row);
     }
 }

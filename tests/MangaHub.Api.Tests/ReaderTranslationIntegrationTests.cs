@@ -224,6 +224,45 @@ public sealed class ReaderTranslationIntegrationTests
             await service.Put("preference", a.Id.ToString(), true, default);
             await service.Put("preference", b.Id.ToString(), false, default);
             Assert.Null(await service.Page(b.Id, second, c.Id, 0, default));
+
+            // Recreate a pre-upgrade page and exercise the startup migration before archiving.
+            var hash = (await repo.Read(c.Id, 0, default, reader: true)).Page.Hash;
+            var version = $"en > pt-BR / fake / small {ExtractionRepository.Version} / prompt-1 / hybrid";
+            await service.Put("page", $"{c.Id}/{version}/0/{hash}", page, default);
+            await db.Database.ExecuteSqlRawAsync("DELETE FROM extraction_lab WHERE kind IN ('migration','beta-source-page') AND (kind='migration' OR key LIKE '%/0/')");
+            await repo.Initialize(default);
+            await repo.Initialize(default);
+            var saver = new MangaChapter
+            {
+                Series = c.Series, ChapterNumber = "1", SourceId = c.SourceId, Language = "en",
+                ImageQuality = "data-saver", PageCount = 2, FileHash = "different"
+            };
+            db.Chapters.Add(saver);
+            db.Chapters.Remove(c);
+            await db.SaveChangesAsync();
+            var archived = Path.Combine(root.CreateSubdirectory("archive/mangadex/data-saver/foo").FullName, "bar.cbz");
+            using (var zip = ZipFile.Open(archived, ZipArchiveMode.Create))
+                foreach (var name in new[] { "01.jpg", "02.jpg" })
+                {
+                    using var stream = zip.CreateEntry(name).Open();
+                    stream.WriteByte(24);
+                }
+            Assert.Equal(1m, (await service.ReadyChapters(a.Id, default))[manga.Id]);
+            var restored = await service.Attach(a.Id, new("/reader?test=1", "1", 2) { CachedChapterId = saver.Id },
+                ["pt-BR"], default);
+            var session = Guid.Parse(restored.ReaderUrl.Split("&translation=")[1].Split('&')[0]);
+            Assert.NotNull(await service.Page(a.Id, session, saver.Id, 0, default));
+            var active = Path.Combine(root.CreateSubdirectory("mangadex/data-saver/foo").FullName, "bar.cbz");
+            File.Move(archived, active);
+            Assert.NotNull(await service.Page(a.Id, session, saver.Id, 1, default));
+            using (var zip = ZipFile.Open(active, ZipArchiveMode.Update))
+            {
+                using var stream = zip.GetEntry("02.jpg")!.Open();
+                stream.WriteByte(99);
+            }
+            await Assert.ThrowsAsync<ArgumentException>(() => service.Page(a.Id, session, saver.Id, 1, default));
+            Assert.Empty(await service.ReadyChapters(a.Id, default));
+            Assert.Equal(2, local.Calls);
             await service.Put("policy", "current", new TranslationPolicy(false, 50, "text"), default);
             Assert.Null(await service.Page(a.Id, first, c.Id, 0, default));
         }
