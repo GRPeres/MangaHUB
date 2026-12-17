@@ -9,7 +9,7 @@ public enum TranslationPriority { Reading, Update, Planned }
 public sealed record TranslationTask(Guid User, Guid Entry, Guid Chapter, TranslationPriority Priority)
 {
     internal (string Version, string FileHash, int Pages)? StartedWith { get; set; }
-    internal bool Published { get; set; }
+    internal (string Number, string Target)? Published { get; set; }
 }
 
 // Deduplicate repeated sweeps. Requeue after each page so a reader can jump ahead of Planned.
@@ -51,9 +51,20 @@ public sealed class TranslationPrefetchQueue(IServiceScopeFactory scopes, ILogge
                 using var scope = scopes.CreateScope();
                 again = await scope.ServiceProvider.GetRequiredService<ReaderTranslations>()
                     .WarmPage(work.job, work.index, stoppingToken);
-                if (work.job.Published)
+                if (work.job.Published != null)
+                {
+                    try
+                    {
+                        await scope.ServiceProvider.GetRequiredService<RemoteMaintenanceService>()
+                            .NotifyTranslatedReleaseAsync(work.job, stoppingToken);
+                    }
+                    catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
+                    {
+                        log.LogWarning(ex, "Could not notify reader of translated chapter {Chapter}", work.job.Chapter);
+                    }
                     await scope.ServiceProvider.GetRequiredService<MangaDexTranslationCoverageService>()
                         .RefreshOpenAsync(work.job.Entry, stoppingToken);
+                }
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { return; }
             catch (Exception ex)
@@ -93,6 +104,7 @@ public sealed partial class ReaderTranslations
 
     public async Task<bool> WarmPage(TranslationTask job, int index, CancellationToken ct)
     {
+        job.Published = null;
         if (!await CanWarm(ct)) return false;
         var settings = await Settings(job.User, ct);
         if (!settings.Available || !settings.Enabled) return false;
@@ -119,7 +131,7 @@ public sealed partial class ReaderTranslations
         if (await ProcessPage(job.User, visit, index, true, ct) == null) return false;
         if (index + 1 < visit.Pages) return true;
         await Put("source-ready", key, ready, ct);
-        job.Published = true;
+        job.Published = (visit.Number, visit.Target);
         return false;
     }
 

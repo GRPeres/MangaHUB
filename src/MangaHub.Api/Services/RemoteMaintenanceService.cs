@@ -832,6 +832,49 @@ public sealed class RemoteMaintenanceService(
     private static bool IsMangaDexHiatus(string? status) =>
         string.Equals(status?.Trim(), "hiatus", StringComparison.OrdinalIgnoreCase);
 
+    public async Task NotifyTranslatedReleaseAsync(TranslationTask job, CancellationToken ct)
+    {
+        if (job.Priority == TranslationPriority.Planned || job.Published is not { } published
+            || ParseChapterNumber(published.Number) is not { } number) return;
+
+        // Progress and enrollment may have changed while the last page was translating.
+        using var scope = scopeFactory.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<MangaHubDbContext>();
+        var recipient = await (from shelf in db.UserMangaEntries
+            join user in db.Users on shelf.UserId equals user.Id
+            where shelf.MangaEntryId == job.Entry && shelf.UserId == job.User
+                && (shelf.ReadingStatus == "reading" || shelf.ReadingStatus == "paused")
+            select new { shelf.CurrentChapter, shelf.IsRead, shelf.ExternalReaderLatestChapter,
+                user.PreferredLanguage, shelf.MangaEntry!.Title }).SingleOrDefaultAsync(ct);
+        if (recipient == null || !recipient.IsRead
+            || ReaderService.IsChapterJump(recipient.CurrentChapter, published.Number)) return;
+
+        var language = published.Target.ToLowerInvariant();
+        var native = await db.MangaDexLanguageLatestChapters.AsNoTracking()
+            .Where(l => l.MangaEntryId == job.Entry).ToDictionaryAsync(l => l.Language, l => l.LatestChapter, ct);
+        if (!ShouldNotifyAboutRelease(recipient.CurrentChapter, recipient.IsRead, recipient.ExternalReaderLatestChapter,
+                recipient.PreferredLanguage, language, number, native)) return;
+
+        var translations = scope.ServiceProvider.GetRequiredService<ReaderTranslations>();
+        var ready = await translations.ReadyChapters(job.User, ct);
+        if (!ready.TryGetValue(job.Entry, out var latest) || latest != number) return;
+        if (await db.Notifications.AnyAsync(n => n.UserId == job.User && n.MangaEntryId == job.Entry
+            && n.Type == "new-chapter" && n.ChapterNumber == number, ct)) return;
+
+        var title = $"Translated Ch. {number:0.###} ({language.ToUpperInvariant()}): {recipient.Title}";
+        var notification = new MangaNotification
+        {
+            UserId = job.User, MangaEntryId = job.Entry, Type = "new-chapter",
+            ChapterNumber = number, Language = language,
+            Title = title.Length <= 255 ? title : title[..(char.IsHighSurrogate(title[251]) ? 251 : 252)] + "...",
+            Body = $"Chapter {number:0.###} is ready to read in {published.Target} (MangaHub auto-translation)."
+        };
+        db.Notifications.Add(notification);
+        await db.SaveChangesAsync(ct);
+        await SendPushAsync(db, notification, ct);
+        if (db.ChangeTracker.HasChanges()) await db.SaveChangesAsync(ct);
+    }
+
     private async Task CreateReleaseNotificationsAsync(
         MangaHubDbContext db,
         MangaEntry entry,
