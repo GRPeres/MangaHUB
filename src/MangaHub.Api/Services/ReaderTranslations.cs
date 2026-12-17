@@ -10,6 +10,7 @@ public sealed partial class ReaderTranslations(ExtractionRepository repo, MangaH
     ExtractionWorker ocr, IConfiguration config)
 {
     private static readonly SemaphoreSlim PageSlot = new(1);
+    private static int waitingReaders;
     private const string Prompt = "prompt-1";
     private const string Root = "MangaHub:Extraction:Beta:";
     private string Model => config["MangaHub:IssueProposals:Model"] ?? "";
@@ -94,23 +95,80 @@ public sealed partial class ReaderTranslations(ExtractionRepository repo, MangaH
             engine, target, policy.Mode, Version(source, target, engine, policy.Mode), DateTimeOffset.UtcNow);
     }
 
-    public async Task<ReaderTranslation?> Page(Guid user, Guid session, Guid chapter, int index, CancellationToken ct)
+    private async Task<Visit?> ActiveVisit(Guid user, Guid session, Guid chapter, CancellationToken ct)
     {
         var key = VisitKey(user, session);
         var visit = await One<Visit>("visit", key, ct);
-        if (visit == null || visit.Chapter != chapter || index < 0 || index >= visit.Pages ||
+        if (visit == null || visit.Chapter != chapter ||
             visit.Started < DateTimeOffset.UtcNow.AddDays(-1) ||
             visit.Version != Version(visit.Source, visit.Target, visit.Engine, visit.Mode)) return null;
-        return await ProcessPage(user, visit, index, false, ct);
+        return visit;
     }
 
-    private async Task<ReaderTranslation?> ProcessPage(Guid user, Visit visit, int index, bool background, CancellationToken ct)
+    public async Task<Dictionary<int, ReaderTranslation>?> Cached(Guid user, Guid session, Guid chapter, CancellationToken ct)
+    {
+        var visit = await ActiveVisit(user, session, chapter, ct);
+        if (visit == null) return null;
+        var settings = await Settings(user, ct);
+        if (!settings.Available || !settings.Enabled || !settings.Targets.Contains(visit.Target)
+            || (await Policy(ct)).Mode != visit.Mode) return null;
+        var snapshot = await repo.CachedPages(chapter, visit.Version, ct);
+        if (snapshot is not { } cache || cache.Source.Pages != visit.Pages
+            || !cache.Source.Language.Equals(visit.Source, StringComparison.OrdinalIgnoreCase)) return null;
+        var pages = new Dictionary<int, ReaderTranslation>();
+        var saver = cache.Source.Quality == "data-saver";
+        var invalid = false;
+        foreach (var row in cache.Pages)
+        {
+            var cached = System.Text.Json.JsonSerializer.Deserialize<CachedPage>(row.Data);
+            if (cached == null || !cache.Hashes.TryGetValue(row.Index, out var hash)) continue;
+            var expected = saver ? cached.Saver : cached.Original;
+            if (expected != null && expected != hash) { invalid = true; continue; }
+            if (expected == null)
+            {
+                var key = SourceKey(cache.Source.Series, cache.Source.SourceId, visit.Pages) + visit.Version + "/" + row.Index + "/";
+                if (!await repo.BindQuality(key, row.Data, saver, hash, ct)) continue;
+            }
+            pages[row.Index] = cached.Page;
+        }
+        if (invalid) await repo.DeleteSourceReady(cache.Source.Series, cache.Source.SourceId, visit.Version, ct);
+        if (pages.Count > 0) await repo.RecordHits(visit.Key, visit.Version, pages.Keys.ToArray(), ct);
+        return pages;
+    }
+
+    public async Task<ReaderTranslation?> Page(Guid user, Guid session, Guid chapter, int index, CancellationToken ct,
+        Func<Task>? generating = null)
+    {
+        var visit = await ActiveVisit(user, session, chapter, ct);
+        if (visit == null || index < 0 || index >= visit.Pages) return null;
+        return await ProcessPage(user, visit, index, false, ct, generating);
+    }
+
+    // Yield between background pages; never interrupt a paid request already in flight.
+    private static async Task EnterPage(bool background, CancellationToken ct)
+    {
+        if (!background) Interlocked.Increment(ref waitingReaders);
+        try
+        {
+            while (true)
+            {
+                await PageSlot.WaitAsync(ct);
+                if (!background || Volatile.Read(ref waitingReaders) == 0) return;
+                PageSlot.Release();
+                await Task.Yield();
+            }
+        }
+        finally { if (!background) Interlocked.Decrement(ref waitingReaders); }
+    }
+
+    private async Task<ReaderTranslation?> ProcessPage(Guid user, Visit visit, int index, bool background, CancellationToken ct,
+        Func<Task>? generating = null)
     {
         var chapter = visit.Chapter;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(85));
         ct = timeout.Token;
-        await PageSlot.WaitAsync(ct);
+        await EnterPage(background, ct);
         try
         {
             var settings = await Settings(user, ct);
@@ -153,6 +211,7 @@ public sealed partial class ReaderTranslations(ExtractionRepository repo, MangaH
                 // The single API owns PageSlot. Reserve before sending, including interrupted attempts.
                 if (await Used(today, ct) >= policy.DailyPages)
                     throw new ArgumentException("Daily translation limit reached. Original page shown.");
+                if (generating != null) await generating();
                 await Put("usage", measureKey, new Measurement(visit.Version, "failed", -1, 0, false), ct);
             }
             var batch = await translator.Translate(new(chapter, index, 1, visit.Engine, "auto", visit.Mode, visit.Target, page.Hash), ct, reader: true);

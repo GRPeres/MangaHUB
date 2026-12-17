@@ -168,7 +168,7 @@
 
 @if (Translation is { } session)
 {
-    @if (!original && !translations.ContainsKey(page))
+    @if (!original && !translations.ContainsKey(page) && (generatingPage == page || translationErrors.ContainsKey(page)))
     {
         <div class="translation-state" role="status">
             @if (translationErrors.TryGetValue(page,out var reason))
@@ -227,29 +227,76 @@
     [SupplyParameterFromQuery] public string? Target { get; set; }
     private string? translationOffer;
     private Guid? loadedTranslation;
-    private bool original, translating, disposed, translateJump;
+    private bool original, translating, disposed, translateJump, cacheLoaded, settingsLoaded;
+    private int? generatingPage;
+    private CancellationTokenSource? translationLifetime;
     private readonly Dictionary<int,MangaHub.Core.Dto.ReaderTranslation> translations = [];
     private readonly Dictionary<int,string> translationErrors = [];
 
-    private async Task TranslatePage(Guid session, int index)
+    private int? NextTranslationPage()
+    {
+        var last = Math.Min(PageCount - 1, page + (settingsLoaded ? readerSettings.PreloadPageCount : 0));
+        for (var index = page; index <= last; index++)
+        {
+            if (translationErrors.ContainsKey(index)) break;
+            if (!translations.ContainsKey(index)) return index;
+        }
+        return null;
+    }
+
+    private async Task LoadTranslations(Guid session, CancellationToken ct)
     {
         translating = true;
+        var root = $"/api/admin/reader-translations/{session}/{ChapterId}";
         try
         {
-            var result = await TranslationApi.SendWithResultAsync<bool,MangaHub.Core.Dto.ReaderTranslation>(
-                HttpMethod.Post,$"/api/admin/reader-translations/{session}/{ChapterId}/{index}",true);
-            if (session != Translation) return;
-            if (result.Value != null) translations[index] = result.Value;
-            else translationErrors[index] = result.Error;
-        }
-        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
-        {
-            if (session == Translation) translationErrors[index] = "Translation unavailable. Original shown.";
+            if (!cacheLoaded)
+            {
+                try
+                {
+                    var cached = await TranslationApi.GetAsync<Dictionary<int,MangaHub.Core.Dto.ReaderTranslation>>($"{root}/cached", ct);
+                    if (ct.IsCancellationRequested) return;
+                    if (cached != null)
+                        foreach (var (index, data) in cached) translations[index] = data;
+                }
+                catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or IOException or System.Text.Json.JsonException)
+                {
+                    if (ct.IsCancellationRequested) return;
+                    // A failed bulk read can still fall back to individual cached pages.
+                }
+                cacheLoaded = true;
+                await InvokeAsync(StateHasChanged);
+            }
+            while (!ct.IsCancellationRequested && !original && NextTranslationPage() is int index)
+            {
+                try
+                {
+                    await TranslationApi.ReadJsonLinesAsync<MangaHub.Core.Dto.TranslationPageEvent>(
+                        $"{root}/{index}/stream", message =>
+                        {
+                            if (ct.IsCancellationRequested) return;
+                            if (message.Generating) generatingPage = index;
+                            else if (message.Page != null) translations[index] = message.Page;
+                            else translationErrors[index] = message.Error ?? "Translation unavailable. Original shown.";
+                            StateHasChanged();
+                        }, ct, HttpMethod.Post);
+                    if (!ct.IsCancellationRequested && !translations.ContainsKey(index) && !translationErrors.ContainsKey(index))
+                        translationErrors[index] = "Translation interrupted. Original shown.";
+                }
+                catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or IOException or System.Text.Json.JsonException)
+                {
+                    if (!ct.IsCancellationRequested) translationErrors[index] = "Translation unavailable. Original shown.";
+                }
+                if (!ct.IsCancellationRequested) generatingPage = null;
+            }
         }
         finally
         {
-            translating = false;
-            if (!disposed) await InvokeAsync(StateHasChanged);
+            if (!ct.IsCancellationRequested)
+            {
+                translating = false;
+                if (!disposed) await InvokeAsync(StateHasChanged);
+            }
         }
     }
     private int page;
@@ -310,6 +357,11 @@
         if (loadedTranslation != Translation || loadedChapterId != ChapterId)
         {
             loadedTranslation = Translation;
+            translationLifetime?.Cancel();
+            translationLifetime?.Dispose();
+            translationLifetime = Translation == null ? null : new();
+            cacheLoaded = translating = false;
+            generatingPage = null;
             translations.Clear();
             translationErrors.Clear();
             original = false;
@@ -340,11 +392,13 @@
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (Translation is { } session && !original && !translating && !translations.ContainsKey(page)
-            && !translationErrors.ContainsKey(page)) _ = TranslatePage(session,page);
+        if (Translation is { } session && !original && !translating && !disposed && translationLifetime != null
+            && (!cacheLoaded || NextTranslationPage() != null))
+            _ = LoadTranslations(session, translationLifetime.Token);
         if (firstRender)
         {
             var storedSettings = await ReaderSettings.GetAsync();
+            settingsLoaded = true;
             readerSettings = storedSettings is null
                 ? new ReaderSettings(preferredLanguage)
                 : MangaHub.Web.Services.ReaderSettings.Normalize(storedSettings);
@@ -794,6 +848,8 @@
     public async ValueTask DisposeAsync()
     {
         disposed = true;
+        translationLifetime?.Cancel();
+        translationLifetime?.Dispose();
         if (EntryId is not null)
         {
             var seconds = (int)Math.Min((DateTimeOffset.UtcNow - usageSessionStartedAt).TotalSeconds, 3600);

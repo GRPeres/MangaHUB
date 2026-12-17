@@ -37,6 +37,39 @@ public sealed class ReaderTranslationsController(CurrentUserService users, Reade
         return Ok(await Settings(ct));
     }
 
+    [HttpGet("{session:guid}/{chapter:guid}/cached")]
+    public async Task<IActionResult> Cached(Guid session, Guid chapter, CancellationToken ct)
+    {
+        var pages = await beta.Cached(account, session, chapter, ct);
+        return pages == null ? NotFound() : Ok(pages);
+    }
+
+    [HttpPost("{session:guid}/{chapter:guid}/{index:int}/stream")]
+    public async Task StreamPage(Guid session, Guid chapter, int index, CancellationToken ct)
+    {
+        Response.ContentType = "application/x-ndjson";
+        Response.Headers["X-Accel-Buffering"] = "no";
+        async Task Send(TranslationPageEvent message)
+        {
+            await Response.WriteAsync(System.Text.Json.JsonSerializer.Serialize(message, System.Text.Json.JsonSerializerOptions.Web) + "\n", ct);
+            await Response.Body.FlushAsync(ct);
+        }
+
+        TranslationPageEvent result;
+        try
+        {
+            var page = await beta.Page(account, session, chapter, index, ct, () => Send(new(true)));
+            result = new(false, page, page == null ? "Translation unavailable. Showing original." : null);
+        }
+        catch (ArgumentException ex) { result = new(false, Error: ex.Message); }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            log.LogWarning(ex, "Translation unavailable for {Chapter} page {Index}", chapter, index);
+            result = new(false, Error: "Translation unavailable. Retry or read the original.");
+        }
+        await Send(result);
+    }
+
     [HttpPost("{session:guid}/{chapter:guid}/{index:int}")]
     public async Task<IActionResult> Page(Guid session, Guid chapter, int index, CancellationToken ct)
     {

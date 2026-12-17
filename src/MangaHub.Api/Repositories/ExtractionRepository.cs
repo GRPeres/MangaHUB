@@ -133,6 +133,39 @@ public sealed class ExtractionRepository(MangaHubDbContext db, IConfiguration co
         return File.Exists(archive) ? (archive, true) : null;
     }
 
+    internal record StoredPage(int Index, string Data);
+
+    internal async Task<(Source Source, List<StoredPage> Pages, Dictionary<int, string> Hashes)?> CachedPages(
+        Guid chapter, string version, CancellationToken ct)
+    {
+        var source = await Sources(chapter).SingleOrDefaultAsync(ct);
+        if (source == null || Find(source, reader: true) is not { } file) return null;
+        var prefix = $"{source.Series.ToLowerInvariant()}/{source.SourceId.ToLowerInvariant()}/{source.Pages}/{version}/";
+        var rows = await db.Database.SqlQuery<StoredPage>($"""
+            SELECT p.idx AS "Index", e.data AS "Data"
+            FROM generate_series(0, {source.Pages} - 1) AS p(idx)
+            JOIN extraction_lab e ON e.kind='beta-source-page' AND e.key = {prefix} || p.idx || '/'
+            """).ToListAsync(ct);
+        if (rows.Count == 0) return (source, rows, []);
+        var hashes = await MangaHub.Infrastructure.Local.CbzArchiveReader.PageHashesAsync(
+            file.Path, rows.Select(r => r.Index).ToHashSet(), 16 * 1024 * 1024, ct);
+        return (source, rows, hashes);
+    }
+
+    internal async Task<bool> BindQuality(string key, string previous, bool saver, string hash, CancellationToken ct) =>
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE extraction_lab SET updated=now(),
+                data=(data::jsonb || jsonb_build_object({(saver ? "Saver" : "Original")}::text, {hash}::text))::text
+            WHERE kind='beta-source-page' AND key={key} AND data={previous}
+            """, ct) == 1;
+
+    internal Task RecordHits(string visit, string version, int[] indices, CancellationToken ct) =>
+        db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO extraction_lab(kind,key,data)
+            SELECT 'beta-hit', {visit} || '/' || idx, {JsonSerializer.Serialize(version)}
+            FROM unnest({indices}) AS hits(idx) ON CONFLICT DO NOTHING
+            """, ct);
+
     public async Task<LabChapter[]> Inventory(CancellationToken ct)
     {
         var rows = await Sources().ToListAsync(ct);

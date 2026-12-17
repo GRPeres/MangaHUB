@@ -184,7 +184,10 @@ public sealed class ReaderTranslationIntegrationTests
             Assert.Equal(c.Id, automatic.Launch.CachedChapterId);
             var first = Guid.Parse(automatic.Launch.ReaderUrl.Split("&translation=")[1].Split('&')[0]);
             Assert.Null(await service.Page(b.Id, first, c.Id, 0, default));
-            var page = await service.Page(a.Id, first, c.Id, 0, default);
+            Assert.Null(await service.Cached(b.Id, first, c.Id, default));
+            var partial = await service.Cached(a.Id, first, c.Id, default);
+            Assert.Equal(0, Assert.Single(partial!).Key);
+            var page = await service.Page(a.Id, first, c.Id, 0, default, () => throw new Exception("Cache hit reported as generation"));
             Assert.Equal("Oi!", Assert.Single(page!.Bubbles).Text);
             var second = await Launch(b);
             Assert.NotNull(await service.Page(b.Id, second, c.Id, 0, default));
@@ -212,6 +215,7 @@ public sealed class ReaderTranslationIntegrationTests
             Assert.Empty(await service.ReadyChapters(a.Id, default));
             local.PageIndex = 1;
             Assert.False(await service.WarmPage(update, 1, default));
+            Assert.Equal(2, (await service.Cached(a.Id, first, c.Id, default))!.Count);
             Assert.Equal(2, local.Calls);
             var ready = await service.ReadyChapters(a.Id, default);
             Assert.Equal(1m, ready[manga.Id]);
@@ -221,6 +225,7 @@ public sealed class ReaderTranslationIntegrationTests
             Assert.Equal(1, summary.Updates);
             Assert.Single(await shelf.ListEntriesAsync(a.Id, null, "updates", ["pt-br"], DateTimeOffset.MinValue, 0, 6, default, ready));
             await service.Put("preference", a.Id.ToString(), false, default);
+            Assert.Null(await service.Cached(a.Id, first, c.Id, default));
             Assert.Empty(await service.ReadyChapters(a.Id, default));
             await service.Put("preference", a.Id.ToString(), true, default);
             await service.Put("preference", b.Id.ToString(), false, default);
@@ -281,6 +286,7 @@ public sealed class ReaderTranslationIntegrationTests
             var restored = await service.Attach(a.Id, new("/reader?test=1", "1", 2) { CachedChapterId = saver.Id },
                 ["pt-BR"], default);
             var session = Guid.Parse(restored.ReaderUrl.Split("&translation=")[1].Split('&')[0]);
+            Assert.Equal(2, (await service.Cached(a.Id, session, saver.Id, default))!.Count);
             Assert.NotNull(await service.Page(a.Id, session, saver.Id, 0, default));
             var active = Path.Combine(root.CreateSubdirectory("mangadex/data-saver/foo").FullName, "bar.cbz");
             File.Move(archived, active);
@@ -290,6 +296,7 @@ public sealed class ReaderTranslationIntegrationTests
                 using var stream = zip.GetEntry("02.jpg")!.Open();
                 stream.WriteByte(99);
             }
+            Assert.Equal(0, Assert.Single((await service.Cached(a.Id, session, saver.Id, default))!).Key);
             await Assert.ThrowsAsync<ArgumentException>(() => service.Page(a.Id, session, saver.Id, 1, default));
             Assert.Empty(await service.ReadyChapters(a.Id, default));
             Assert.Equal(1, (await coverage.RunAsync(default)).OpenedOrUpdatedIssues);

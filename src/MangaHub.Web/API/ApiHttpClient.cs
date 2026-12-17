@@ -8,9 +8,9 @@ namespace MangaHub.Web.API;
 
 public sealed class ApiHttpClient(HttpClient http, SessionTokenStore tokens)
 {
-    public async Task ReadJsonLinesAsync<T>(string url, Action<T> onValue, CancellationToken cancellationToken)
+    public async Task ReadJsonLinesAsync<T>(string url, Action<T> onValue, CancellationToken cancellationToken, HttpMethod? method = null)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        using var request = new HttpRequestMessage(method ?? HttpMethod.Get, url);
         await AddAuthorizationAsync(request);
         request.SetBrowserRequestCredentials(BrowserRequestCredentials.Include);
         request.SetBrowserResponseStreamingEnabled(true);

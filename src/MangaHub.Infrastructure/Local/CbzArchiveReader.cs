@@ -35,6 +35,22 @@ public sealed class CbzArchiveReader : IArchiveReader
         return new ArchivePage(entry.Name, GetContentType(entry.Name), buffer.ToArray());
     }
 
+    public static async Task<Dictionary<int, string>> PageHashesAsync(string path, IReadOnlySet<int> indices,
+        long maxBytes, CancellationToken ct)
+    {
+        using var archive = ZipFile.OpenRead(path);
+        var hashes = new Dictionary<int, string>();
+        var index = -1;
+        foreach (var entry in archive.Entries.Where(IsImage).OrderBy(x => x.FullName, StringComparer.OrdinalIgnoreCase))
+        {
+            ct.ThrowIfCancellationRequested();
+            if (!indices.Contains(++index) || entry.Length > maxBytes) continue;
+            await using var stream = entry.Open();
+            hashes[index] = Convert.ToHexString(await System.Security.Cryptography.SHA256.HashDataAsync(stream, ct));
+        }
+        return hashes;
+    }
+
     private static bool IsImage(ZipArchiveEntry entry) => ImageExtensions.Contains(Path.GetExtension(entry.FullName));
 
     private static string GetContentType(string fileName) => Path.GetExtension(fileName).ToLowerInvariant() switch
