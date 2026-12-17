@@ -475,7 +475,8 @@ a {
     top: 0;
     transition: background-color .16s ease, color .16s ease;
     width: 25%;
-    z-index: 2;
+    /* Page turns take precedence over the translation layer (3). */
+    z-index: 4;
 }
 
 .reader-page-hit-area:focus-visible {

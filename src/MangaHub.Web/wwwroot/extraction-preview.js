@@ -63,7 +63,7 @@ function separate(boxes) {
     return areas;
 }
 
-function layout(minimumOnly = false, currentPage = current, image = currentPage?.querySelector("img"), inline = false) {
+function layout(minimumOnly = false, currentPage = current, image = currentPage?.querySelector("img"), inlineAll = false) {
     const current = currentPage;
     if (!image?.naturalWidth || !current.clientWidth) return;
     const bitmap = currentPage.classList.contains("translated-layer") ? samplePage(image) : (pixels ??= samplePage(image));
@@ -76,8 +76,13 @@ function layout(minimumOnly = false, currentPage = current, image = currentPage?
             r: Math.ceil(x + parseFloat(node.style.width)*width/100),
             b: Math.ceil(y + parseFloat(node.style.height)*height/100)};
     });
-    const occupied = inline ? separate(boxes) : boxes.slice();
+    // A compact expansion button behind a navigation strip would be unreachable.
+    const strip = currentPage.parentElement?.querySelector(".reader-page-hit-area");
+    const edge = strip ? strip.offsetWidth * width / currentPage.clientWidth : 0;
+    const atEdge = box => edge > 0 && (box.x < edge || box.r > width - edge);
+    const occupied = inlineAll || boxes.some(atEdge) ? separate(boxes) : boxes.slice();
     boxes.forEach((box, i) => {
+        const inline = inlineAll || atEdge(box);
         const text = box.node.querySelector(".translation");
         if (!text) {
             box.node.classList.remove("compact");
@@ -169,7 +174,8 @@ export function watchReader(layer) {
         try { layout(false, layer, image, mobile.matches); }
         catch {
             for (const node of samples) {
-                if (mobile.matches) fitInline(node.querySelector(".translation"), 14);
+                if (mobile.matches || layer.parentElement.querySelector(".reader-page-hit-area"))
+                    fitInline(node.querySelector(".translation"), 14);
                 else node.classList.add("compact");
             }
         }
