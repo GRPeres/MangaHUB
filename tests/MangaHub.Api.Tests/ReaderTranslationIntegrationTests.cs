@@ -209,6 +209,7 @@ public sealed class ReaderTranslationIntegrationTests
             Assert.True(progress.IsRead);
             var update = planned with { Priority = TranslationPriority.Update };
             Assert.True(await service.WarmPage(update, 0, default));
+            Assert.Empty(await service.ReadyChapters(a.Id, default));
             local.PageIndex = 1;
             Assert.False(await service.WarmPage(update, 1, default));
             Assert.Equal(2, local.Calls);
@@ -230,6 +231,11 @@ public sealed class ReaderTranslationIntegrationTests
             var version = $"en > pt-BR / fake / small {ExtractionRepository.Version} / prompt-1 / hybrid";
             await service.Put("page", $"{c.Id}/{version}/0/{hash}", page, default);
             await db.Database.ExecuteSqlRawAsync("DELETE FROM extraction_lab WHERE kind IN ('migration','beta-source-page') AND (kind='migration' OR key LIKE '%/0/')");
+            // A surviving ready marker cannot advertise a chapter with a missing page.
+            var incomplete = await service.ReadyChapters(a.Id, default);
+            Assert.Empty(incomplete);
+            Assert.Equal(0, (await shelf.GetSectionSummaryAsync(a.Id, ["pt-br"], DateTimeOffset.MinValue, default, incomplete)).Updates);
+            Assert.Empty(await shelf.ListEntriesAsync(a.Id, null, "updates", ["pt-br"], DateTimeOffset.MinValue, 0, 6, default, incomplete));
             await repo.Initialize(default);
             await repo.Initialize(default);
             var saver = new MangaChapter

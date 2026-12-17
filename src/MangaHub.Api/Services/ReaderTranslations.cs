@@ -74,12 +74,21 @@ public sealed partial class ReaderTranslations(ExtractionRepository repo, MangaH
         var policy = await Policy(ct);
         if (!policy.Enabled) return null;
         var target = targets[0];
-        foreach (var candidate in targets)
+        if (targets.Length > 1)
         {
-            var prefix = sourceKey + Version(source, candidate, engine, policy.Mode) + "/";
-            if (await db.Database.SqlQuery<int>($"""
-                SELECT 1 AS "Value" FROM extraction_lab WHERE kind='beta-source-page' AND starts_with(key,{prefix}) LIMIT 1
-                """).AnyAsync(ct)) { target = candidate; break; }
+            var prefixes = targets.Distinct().ToDictionary(candidate => candidate,
+                candidate => sourceKey + Version(source, candidate, engine, policy.Mode) + "/");
+            var complete = await repo.CompleteSources(prefixes.Values.ToDictionary(prefix => prefix, _ => c.PageCount), ct);
+            if (complete.Count > 0)
+                target = targets.First(candidate => complete.Contains(prefixes[candidate]));
+            else
+                foreach (var candidate in targets)
+                {
+                    var prefix = prefixes[candidate];
+                    if (await db.Database.SqlQuery<int>($"""
+                        SELECT 1 AS "Value" FROM extraction_lab WHERE kind='beta-source-page' AND starts_with(key,{prefix}) LIMIT 1
+                        """).AnyAsync(ct)) { target = candidate; break; }
+                }
         }
         return new Visit(key, c.Id, c.Series!.Title, c.ChapterNumber, c.PageCount, source,
             engine, target, policy.Mode, Version(source, target, engine, policy.Mode), DateTimeOffset.UtcNow);

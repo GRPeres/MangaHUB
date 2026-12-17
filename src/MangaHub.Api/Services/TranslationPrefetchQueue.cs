@@ -114,13 +114,20 @@ public sealed partial class ReaderTranslations
         var key = $"{job.User}/{job.Entry}/" + SourceKey(row.ExternalId, row.SourceId, row.PageCount) + visit.Version;
         var ready = new Ready(job.Entry, row.SourceId, row.ExternalId, visit.Number, visit.Source, visit.Target,
             visit.Version, row.PageCount, row.ImageQuality, row.FileHash);
-        if (index == 0 && row.FileHash.Length > 0 && await One<Ready>("source-ready", key, ct) == ready) return false;
+        if (index == 0 && row.FileHash.Length > 0 && await One<Ready>("source-ready", key, ct) == ready
+            && (await CompleteVersions([ready], ct)).Count != 0) return false;
         if (await ProcessPage(job.User, visit, index, true, ct) == null) return false;
         if (index + 1 < visit.Pages) return true;
         await Put("source-ready", key, ready, ct);
         job.Published = true;
         return false;
     }
+
+    private static string PagePrefix(Ready item) =>
+        SourceKey(item.MangaDexId, item.SourceId, item.Pages) + item.Version + "/";
+
+    private Task<HashSet<string>> CompleteVersions(IEnumerable<Ready> items, CancellationToken ct) =>
+        repo.CompleteSources(items.DistinctBy(PagePrefix).ToDictionary(PagePrefix, item => item.Pages), ct);
 
     public async Task<Dictionary<Guid, decimal>> ReadyChapters(Guid user, CancellationToken ct)
     {
@@ -131,6 +138,9 @@ public sealed partial class ReaderTranslations
         var ready = (await All<Ready>("source-ready", user + "/", ct))
             .Where(x => settings.Targets.Contains(x.Target) && ExtractionRepository.Engines(x.Source).FirstOrDefault() is { } engine
                 && x.Version == Version(x.Source, x.Target, engine, policy.Mode)).ToArray();
+        if (ready.Length == 0) return [];
+        var complete = await CompleteVersions(ready, ct);
+        ready = ready.Where(item => complete.Contains(PagePrefix(item))).ToArray();
         if (ready.Length == 0) return [];
         var ids = ready.Select(x => x.SourceId).Distinct().ToArray();
         var variants = await db.Chapters.Where(c => ids.Contains(c.SourceId) && c.Series!.Source == "mangadex-cache")

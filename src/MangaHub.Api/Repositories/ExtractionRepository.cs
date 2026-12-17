@@ -50,6 +50,26 @@ public sealed class ExtractionRepository(MangaHubDbContext db, IConfiguration co
         INSERT INTO extraction_lab(kind,key,data) VALUES ('migration','source-pages-1','true') ON CONFLICT DO NOTHING;
         """, ct);
 
+    // Check exact page keys in one query without loading bubble payloads into the shelf.
+    public async Task<HashSet<string>> CompleteSources(Dictionary<string, int> sources, CancellationToken ct)
+    {
+        if (sources.Count == 0) return [];
+        var prefixes = sources.Keys.ToArray();
+        var counts = sources.Values.ToArray();
+        var complete = await db.Database.SqlQuery<string>($"""
+            SELECT s.prefix AS "Value"
+            FROM unnest({prefixes}, {counts}) AS s(prefix, pages)
+            WHERE s.pages > 0 AND NOT EXISTS (
+                SELECT 1 FROM generate_series(0, s.pages - 1) AS p(idx)
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM extraction_lab
+                    WHERE kind = 'beta-source-page' AND key = s.prefix || p.idx || '/'
+                )
+            )
+            """).ToListAsync(ct);
+        return complete.ToHashSet();
+    }
+
     public Task DeleteSourceReady(string manga, string chapter, string version, CancellationToken ct) =>
         db.Database.ExecuteSqlInterpolatedAsync($"""
             DELETE FROM extraction_lab WHERE kind='beta-source-ready'
