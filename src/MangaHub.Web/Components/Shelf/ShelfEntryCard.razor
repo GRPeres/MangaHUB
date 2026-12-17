@@ -11,7 +11,7 @@
                 <MudIcon Icon="@Icons.Material.Filled.MenuBook" />
             </div>
         }
-        <CatalogIssueReportButton MangaEntryId="@Entry.Id" Title="@Entry.Title" Class="mh-card-report-button" />
+        <CatalogIssueReportButton MangaEntryId="@Entry.Id" Title="@Entry.Title" Class="mh-card-report-button" OnExternalRead="@(CanRead && HasExternalReaderLink ? EventCallback.Factory.Create(this, OpenExternalReader) : default)" />
         <div class="mh-cover-caption">
             <span>Read from</span>
             <strong>@ReadSourceLabel</strong>
@@ -144,15 +144,6 @@
                     else
                     {
                         <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.AutoStories" OnClick="Read">Read</MudButton>
-                    }
-                    @if (ShowsExternalReaderAction)
-                    {
-                        <MudTooltip Text="Open external reader">
-                            <MudIconButton Icon="@Icons.Material.Filled.OpenInNew"
-                                           Color="Color.Primary"
-                                           OnClick="OpenExternalReader"
-                                           aria-label="Open external reader" />
-                        </MudTooltip>
                     }
                 }
                 <MudButton Variant="Variant.Outlined" Color="Color.Secondary" StartIcon="@Icons.Material.Filled.Edit" OnClick="Edit">Edit</MudButton>

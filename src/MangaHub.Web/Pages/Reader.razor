@@ -13,6 +13,7 @@
 @implements IAsyncDisposable
 
 <PageTitle>Reader</PageTitle>
+<ExternalReaderFallback @ref="externalFallback" />
 
 <section class="@(IsVerticalReader ? "reader-workspace reader-workspace-vertical" : "reader-workspace")">
     <div class="reader-top-stack">
@@ -321,6 +322,7 @@
     private bool? languageFallbackNext;
     private List<string> fallbackLanguages = [];
     private string languageFallbackExternalReaderUrl = "";
+    private ExternalReaderFallback externalFallback = default!;
     private string fallbackLanguage = "";
     private string preferredLanguage = "en";
     private ReaderSettings readerSettings = new();
@@ -584,16 +586,23 @@
                     return;
                 }
 
-                if (completedPreparation?.IsMangaDexUnavailable == true
+                if ((completedPreparation?.IsMangaDexUnavailable == true || completedPreparation?.OpenExternalReader == true)
                     && IsHttpUrl(completedPreparation.FallbackReaderUrl))
                 {
-                    await JS.InvokeVoidAsync("mangaHubExternalReader.open", completedPreparation.FallbackReaderUrl);
-                    try { await ShelfApi.RecordExternalReaderOpenedAsync(EntryId.Value); } catch (HttpRequestException) { }
+                    externalFallback.Offer(EntryId.Value, completedPreparation.FallbackReaderUrl);
                     return;
                 }
 
                 if (next && IsNoLaterChapter(completedPreparation))
                 {
+                    var entry = EntryId.Value;
+                    var options = await MangaApi.GetReadOptionsAsync(entry);
+                    if (disposed || EntryId != entry) return;
+                    if (options != null && IsHttpUrl(options.FallbackReaderUrl))
+                    {
+                        externalFallback.Offer(entry, options.FallbackReaderUrl);
+                        return;
+                    }
                     Messages.Warning("You've read all available chapters.", "All caught up");
                     Navigation.NavigateTo("/library");
                     return;

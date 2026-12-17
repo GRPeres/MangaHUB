@@ -35,11 +35,7 @@ public partial class ShelfEntryCard
     private bool HasMangaDexLink => !string.IsNullOrWhiteSpace(Entry.MangaDexId);
     private bool HasExternalReaderLink => IsHttpUrl(Entry.FallbackReaderUrl);
     private bool HasMangaHubReader => Entry.LocalSeriesId is not null || HasMangaDexLink;
-    private bool OpensExternalReader => HasExternalReaderLink
-        && (Entry.ReaderPreference == "external" || !HasMangaHubReader);
-    private bool ShowsExternalReaderAction => !OpensExternalReader
-        && Entry.ReaderPreference == "hybrid"
-        && HasExternalReaderLink;
+    private bool OpensExternalReader => HasExternalReaderLink && !HasMangaHubReader;
     private string ReadSourceLabel => OpensExternalReader
         ? "External"
         : Entry.ReaderPreference == "hybrid" && HasExternalReaderLink

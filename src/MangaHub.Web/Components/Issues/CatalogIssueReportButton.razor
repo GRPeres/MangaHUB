@@ -14,6 +14,10 @@
     {
         <MudMenuItem Icon="@Icons.Material.Filled.Info" OnClick="OpenDetails">Manga details</MudMenuItem>
     }
+    @if (OnExternalRead.HasDelegate)
+    {
+        <MudMenuItem Icon="@Icons.Material.Filled.OpenInNew" OnClick="@(() => OnExternalRead.InvokeAsync())">External reader</MudMenuItem>
+    }
     <MudMenuItem Icon="@Icons.Material.Filled.Flag" OnClick="OpenDialog">Report a problem</MudMenuItem>
 </MudMenu>
 
@@ -47,6 +51,7 @@
     [Parameter] public string Title { get; set; } = "";
     [Parameter] public string Class { get; set; } = "";
     [Parameter] public EventCallback OnViewDetails { get; set; }
+    [Parameter] public EventCallback OnExternalRead { get; set; }
     private bool open;
     private bool saving;
     private string kind = AdminIssueTypes.CoverImage;

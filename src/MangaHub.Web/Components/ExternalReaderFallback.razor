@@ -1,0 +1,39 @@
+@inject IJSRuntime JS
+@inject ShelfApiService ShelfApi
+
+@if (pending is not null)
+{
+    <div class="mh-modal-backdrop" @onclick="Close">
+        <section class="mh-modal" role="dialog" aria-modal="true" aria-labelledby="external-fallback-title" @onclick:stopPropagation="true">
+            <MudStack Spacing="3">
+                <MudText id="external-fallback-title" Typo="Typo.h5">Check the external reader?</MudText>
+                <MudText>MangaHub couldn't find this chapter in a readable language.</MudText>
+                <MudStack Row Wrap="Wrap.Wrap" Justify="Justify.FlexEnd">
+                    <MudButton OnClick="Close">Cancel</MudButton>
+                    <MudButton OnClick="Open" Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.OpenInNew">External reader</MudButton>
+                </MudStack>
+            </MudStack>
+        </section>
+    </div>
+}
+
+@code {
+    private (Guid Entry, string Url)? pending;
+
+    public void Offer(Guid entry, string url)
+    {
+        pending = (entry, url);
+        StateHasChanged();
+    }
+
+    private void Close() => pending = null;
+
+    private async Task Open()
+    {
+        if (pending is not { } choice) return;
+        Close();
+        await JS.InvokeVoidAsync("mangaHubExternalReader.open", choice.Url);
+        try { await ShelfApi.RecordExternalReaderOpenedAsync(choice.Entry); }
+        catch (HttpRequestException) { /* The external tab has already opened. */ }
+    }
+}

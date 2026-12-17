@@ -108,36 +108,7 @@
                          CompletedPages="@(readerPreparation?.CompletedPages ?? 0)"
                          TotalPages="@(readerPreparation?.TotalPages ?? 0)" />
 
-@if (pendingReaderChoice is not null)
-{
-    <div class="mh-modal-backdrop">
-        <section class="mh-modal" role="dialog" aria-modal="true" aria-labelledby="reader-choice-title">
-            <MudStack Spacing="3">
-                <MudStack Row="true" AlignItems="AlignItems.Start" Justify="Justify.SpaceBetween" Class="mh-modal-header">
-                    <MudStack Spacing="1">
-                        <MudText id="reader-choice-title" Typo="Typo.h2">Choose a reader</MudText>
-                        <MudText Typo="Typo.body2" Color="Color.Secondary">@pendingReaderChoice.Options.Title is available through more than one reader. Choose where to continue.</MudText>
-                    </MudStack>
-                    <MudIconButton Icon="@Icons.Material.Filled.Close" Color="Color.Secondary" OnClick="CancelReaderChoice" aria-label="Close reader choice" />
-                </MudStack>
-                <MudStack Spacing="2">
-                    @if (pendingReaderChoice.Options.HasMangaDex)
-                    {
-                        <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.AutoStories" OnClick="ReadWithMangaDex">MangaHub reader</MudButton>
-                    }
-                    @if (CanUseLocalReader(pendingReaderChoice.Options, pendingReaderChoice.RequestedChapter))
-                    {
-                        <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Filled.FolderOpen" OnClick="ReadFromLocalLibrary">Local library</MudButton>
-                    }
-                    @if (HasExternalReader(pendingReaderChoice.Options))
-                    {
-                        <MudButton Variant="Variant.Outlined" Color="Color.Secondary" StartIcon="@Icons.Material.Filled.OpenInNew" OnClick="ReadWithExternalReader">External reader</MudButton>
-                    }
-                </MudStack>
-            </MudStack>
-        </section>
-    </div>
-}
+<ExternalReaderFallback @ref="externalFallback" />
 
 <ChapterMatchConfirmationModal Open="@(chapterMatchEntryId is not null && chapterMatch is not null)"
                               RequestedChapter="@(chapterMatch?.RequestedChapter ?? "")"
@@ -301,7 +272,7 @@
     private bool isPreparingReader;
     private bool openingReader;
     private ReaderPreparationStatus? readerPreparation;
-    private PendingReaderChoice? pendingReaderChoice;
+    private ExternalReaderFallback externalFallback = default!;
     private Guid? languageFallbackEntryId;
     private List<string> fallbackLanguages = [];
     private string fallbackLanguage = "";
@@ -379,24 +350,10 @@
 
     private void OpenAddShelf() => isAddShelfOpen = true;
     private void OpenImportShelf() => isImportShelfOpen = true;
-    private async Task OpenExternalReader(MangaEntryResponse entry)
-    {
-        if (string.IsNullOrWhiteSpace(entry.FallbackReaderUrl))
-        {
-            return;
-        }
-
-        await JS.InvokeVoidAsync("mangaHubExternalReader.open", entry.FallbackReaderUrl);
-
-        try
-        {
-            await ShelfApi.RecordExternalReaderOpenedAsync(entry.Id);
-        }
-        catch (HttpRequestException)
-        {
-            // The reader is already open, so a tracking retry must not be presented as a reader failure.
-        }
-    }
+    private Task OpenExternalReader(MangaEntryResponse entry) =>
+        IsAdmin && IsHttpUrl(entry.FallbackReaderUrl)
+            ? OpenExternalReaderUrlAsync(entry.Id, entry.FallbackReaderUrl)
+            : Task.CompletedTask;
     private void OpenFilters() => filtersOpen = true;
     private void OpenCategoryFilter(string category)
     {
@@ -637,7 +594,7 @@
     private string PreferredLanguages => string.IsNullOrWhiteSpace(currentUser?.PreferredLanguage) ? "en" : currentUser.PreferredLanguage;
     private string PreferredLanguage => PreferredLanguages.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault() ?? "en";
 
-    private async Task Read(Guid entryId, string? language = null, bool allowLanguageFallback = false, bool allowChapterJump = false, string? requestedChapter = null, ReaderRoute? route = null)
+    private async Task Read(Guid entryId, string? language = null, bool allowLanguageFallback = false, bool allowChapterJump = false, string? requestedChapter = null)
     {
         if (openingReader) return;
         if (!IsAdmin)
@@ -658,26 +615,19 @@
                 return;
             }
 
-            if (route is null && HasMultipleReaderRoutes(options, requestedChapter))
-            {
-                pendingReaderChoice = new PendingReaderChoice(entryId, options, language, allowLanguageFallback, allowChapterJump, requestedChapter);
-                return;
-            }
-
-            var selectedRoute = route ?? DefaultReaderRoute(options, requestedChapter);
-            if (selectedRoute == ReaderRoute.External && HasExternalReader(options))
-            {
-                await OpenExternalReaderUrlAsync(entryId, options.FallbackReaderUrl);
-                return;
-            }
-
-            if (selectedRoute == ReaderRoute.Local && CanUseLocalReader(options, requestedChapter))
+            if (!options.HasMangaDex && CanUseLocalReader(options, requestedChapter))
             {
                 Navigation.NavigateTo(options.LocalReaderUrl);
                 return;
             }
 
-            if (selectedRoute == ReaderRoute.MangaDex && options.HasMangaDex)
+            if (!options.HasMangaDex && HasExternalReader(options))
+            {
+                await OpenExternalReaderUrlAsync(entryId, options.FallbackReaderUrl);
+                return;
+            }
+
+            if (options.HasMangaDex)
             {
                 isPreparingReader = true;
                 await InvokeAsync(StateHasChanged);
@@ -695,7 +645,7 @@
                 {
                     if (completedPreparation?.OpenExternalReader == true && IsHttpUrl(completedPreparation.FallbackReaderUrl))
                     {
-                        await OpenExternalReaderUrlAsync(entryId, completedPreparation.FallbackReaderUrl);
+                        externalFallback.Offer(entryId, completedPreparation.FallbackReaderUrl);
                         return;
                     }
                     if (completedPreparation?.ChapterJump is not null)
@@ -718,7 +668,7 @@
                         fallbackChapter = requestedChapter;
                         fallbackLanguages = completedPreparation.AvailableLanguages;
                         fallbackLanguage = fallbackLanguages[0];
-                        languageFallbackExternalReaderUrl = completedPreparation.FallbackReaderUrl;
+                        languageFallbackExternalReaderUrl = IsHttpUrl(completedPreparation.FallbackReaderUrl) ? completedPreparation.FallbackReaderUrl : options.FallbackReaderUrl;
                         await Load(refreshOfflineSnapshot: true);
                         return;
                     }
@@ -733,12 +683,18 @@
                         await Load();
                         if (IsHttpUrl(completedPreparation.FallbackReaderUrl))
                         {
-                            await OpenExternalReaderUrlAsync(entryId, completedPreparation.FallbackReaderUrl);
+                            externalFallback.Offer(entryId, completedPreparation.FallbackReaderUrl);
                         }
                         else
                         {
                             Messages.Warning("MangaDex has no readable chapters, so this manga was marked untracked and an admin issue was created to find an external reader.", "MangaDex unavailable");
                         }
+                        return;
+                    }
+                    if ((IsNoLaterChapter(completedPreparation) || completedPreparation?.Error == "No readable MangaDex chapter is available.")
+                        && HasExternalReader(options))
+                    {
+                        externalFallback.Offer(entryId, options.FallbackReaderUrl);
                         return;
                     }
                     if (IsNoLaterChapter(completedPreparation))
@@ -769,40 +725,6 @@
 
     private static bool CanUseLocalReader(ReadOptions options, string? requestedChapter) =>
         options.HasLocal && string.IsNullOrWhiteSpace(requestedChapter);
-
-    private static bool HasMultipleReaderRoutes(ReadOptions options, string? requestedChapter)
-    {
-        var routes = (options.HasMangaDex ? 1 : 0)
-            + (CanUseLocalReader(options, requestedChapter) ? 1 : 0)
-            + (HasExternalReader(options) ? 1 : 0);
-        return routes > 1;
-    }
-
-    private static ReaderRoute DefaultReaderRoute(ReadOptions options, string? requestedChapter) =>
-        CanUseLocalReader(options, requestedChapter)
-            ? ReaderRoute.Local
-            : options.HasMangaDex
-                ? ReaderRoute.MangaDex
-                : ReaderRoute.External;
-
-    private void CancelReaderChoice() => pendingReaderChoice = null;
-
-    private async Task ReadWithMangaDex() => await ContinueReaderChoice(ReaderRoute.MangaDex);
-
-    private async Task ReadFromLocalLibrary() => await ContinueReaderChoice(ReaderRoute.Local);
-
-    private async Task ReadWithExternalReader() => await ContinueReaderChoice(ReaderRoute.External);
-
-    private async Task ContinueReaderChoice(ReaderRoute route)
-    {
-        if (pendingReaderChoice is not { } choice)
-        {
-            return;
-        }
-
-        CancelReaderChoice();
-        await Read(choice.EntryId, choice.Language, choice.AllowLanguageFallback, choice.AllowChapterJump, choice.RequestedChapter, route);
-    }
 
     private async Task OpenExternalReaderUrlAsync(Guid entryId, string url)
     {
@@ -897,7 +819,7 @@
     {
         if (languageFallbackEntryId is not { } id) return;
         CancelLanguageFallback();
-        await Read(id, requestedChapter:fallbackChapter, route:ReaderRoute.MangaDex);
+        await Read(id, requestedChapter:fallbackChapter);
     }
 
     private void CancelLanguageFallback()
@@ -919,7 +841,7 @@
         }
 
         CancelLanguageFallback();
-        await Read(entryId, fallbackLanguage, allowLanguageFallback: true, route: ReaderRoute.MangaDex);
+        await Read(entryId, fallbackLanguage, allowLanguageFallback: true);
     }
 
     private async Task OpenExternalFallbackFromLanguageChoice()
@@ -964,7 +886,7 @@
 
         var language = chapterMatch.Language;
         CancelChapterMatch();
-        await Read(entryId, language, allowLanguageFallback: true, allowChapterJump: true, route: ReaderRoute.MangaDex);
+        await Read(entryId, language, allowLanguageFallback: true, allowChapterJump: true);
     }
 
     private void CancelChapterJump()
@@ -982,7 +904,7 @@
 
         var language = chapterJump.Language;
         CancelChapterJump();
-        await Read(entryId, translateJump ? null : language, allowLanguageFallback: !translateJump, allowChapterJump: true, route: ReaderRoute.MangaDex);
+        await Read(entryId, translateJump ? null : language, allowLanguageFallback: !translateJump, allowChapterJump: true);
     }
 
     private async Task ReadChapterJumpAlternative(string language)
@@ -993,7 +915,7 @@
         }
 
         CancelChapterJump();
-        await Read(entryId, language, route: ReaderRoute.MangaDex);
+        await Read(entryId, language);
     }
 
     private static readonly (string Code, string Label)[] ReaderLanguages =
@@ -1207,19 +1129,5 @@
         return "Manual";
     }
 
-    private enum ReaderRoute
-    {
-        MangaDex,
-        Local,
-        External
-    }
-
-    private sealed record PendingReaderChoice(
-        Guid EntryId,
-        ReadOptions Options,
-        string? Language,
-        bool AllowLanguageFallback,
-        bool AllowChapterJump,
-        string? RequestedChapter);
 
 }
