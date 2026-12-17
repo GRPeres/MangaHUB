@@ -29,7 +29,19 @@
                 {
                     <MudIconButton Icon="@Icons.Material.Filled.Translate" Color="@(original ? Color.Default : Color.Primary)" Size="Size.Small"
                         title="Toggle original page" OnClick="()=> original = !original" />
-                    <small>@(original ? "Original" : $"AI · {Target}")</small>
+                    @if (!original && translationErrors.TryGetValue(page, out var reason))
+                    {
+                        <MudIconButton Icon="@Icons.Material.Filled.Refresh" Size="Size.Small" Color="Color.Secondary"
+                            title="@reason" aria-label="Retry translation" OnClick="RetryTranslation" />
+                    }
+                    else if (!original && generatingPage == page)
+                    {
+                        <MudProgressCircular Size="Size.Small" Indeterminate="true" aria-label="Translating page" />
+                    }
+                    else
+                    {
+                        <small>@(original ? "Original" : $"AI · {Target}")</small>
+                    }
                 }
             </div>
             <div class="reader-toolbar-next">
@@ -169,17 +181,6 @@
 
 @if (Translation is { } session)
 {
-    @if (!original && !translations.ContainsKey(page) && (generatingPage == page || translationErrors.ContainsKey(page)))
-    {
-        <div class="translation-state" role="status">
-            @if (translationErrors.TryGetValue(page,out var reason))
-            {
-                @reason
-                <MudButton OnClick="()=>translationErrors.Remove(page)">Retry</MudButton>
-            }
-            else { <span>Translating page @(page+1)…</span> }
-        </div>
-    }
     @if (confirmedRead == ChapterId && translations.Values.Any(p=>p.Bubbles.Length>0)
         && (translations.ContainsKey(PageCount-1) || translationErrors.ContainsKey(PageCount-1)))
     {
@@ -233,13 +234,21 @@
     private CancellationTokenSource? translationLifetime;
     private readonly Dictionary<int,MangaHub.Core.Dto.ReaderTranslation> translations = [];
     private readonly Dictionary<int,string> translationErrors = [];
+    private readonly HashSet<int> retryWhenVisible = [];
+    private bool budgetExhausted;
+
+    private void RetryTranslation()
+    {
+        translationErrors.Remove(page);
+        budgetExhausted = false;
+    }
 
     private int? NextTranslationPage()
     {
-        var last = Math.Min(PageCount - 1, page + (settingsLoaded ? readerSettings.PreloadPageCount : 0));
+        var last = Math.Min(PageCount - 1, page + (settingsLoaded && !budgetExhausted ? readerSettings.PreloadPageCount : 0));
         for (var index = page; index <= last; index++)
         {
-            if (translationErrors.ContainsKey(index)) break;
+            if (translationErrors.ContainsKey(index) || (index != page && retryWhenVisible.Contains(index))) continue;
             if (!translations.ContainsKey(index)) return index;
         }
         return null;
@@ -270,27 +279,26 @@
             }
             while (!ct.IsCancellationRequested && !original && NextTranslationPage() is int index)
             {
-                try
+                var retry = retryWhenVisible.Remove(index);
+                var result = await RequestTranslation(root, index, retry, ct);
+                if (ct.IsCancellationRequested) return;
+                generatingPage = null;
+                if (result.Page != null) translations[index] = result.Page;
+                else if (!retry && result.Retryable)
                 {
-                    await TranslationApi.ReadJsonLinesAsync<MangaHub.Core.Dto.TranslationPageEvent>(
-                        $"{root}/{index}/stream", message =>
-                        {
-                            if (ct.IsCancellationRequested) return;
-                            if (message.Generating) generatingPage = index;
-                            else if (message.Page != null) translations[index] = message.Page;
-                            else translationErrors[index] = message.Error ?? "Translation unavailable. Original shown.";
-                            StateHasChanged();
-                        }, ct, HttpMethod.Post);
-                    if (!ct.IsCancellationRequested && !translations.ContainsKey(index) && !translationErrors.ContainsKey(index))
-                        translationErrors[index] = "Translation interrupted. Original shown.";
+                    // Don't spend retries on speculative pages. Re-evaluate the visible page after the delay.
+                    retryWhenVisible.Add(index);
+                    if (index == page) await Task.Delay(750, ct);
                 }
-                catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or IOException or System.Text.Json.JsonException)
+                else
                 {
-                    if (!ct.IsCancellationRequested) translationErrors[index] = "Translation unavailable. Original shown.";
+                    budgetExhausted |= result.BudgetExhausted;
+                    translationErrors[index] = result.Error ?? "Translation unavailable.";
                 }
-                if (!ct.IsCancellationRequested) generatingPage = null;
+                if (!ct.IsCancellationRequested) await InvokeAsync(StateHasChanged);
             }
         }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
         finally
         {
             if (!ct.IsCancellationRequested)
@@ -300,6 +308,42 @@
             }
         }
     }
+    private async Task<MangaHub.Core.Dto.TranslationPageEvent> RequestTranslation(string root, int index, bool retry, CancellationToken ct)
+    {
+        MangaHub.Core.Dto.TranslationPageEvent? result = null;
+        try
+        {
+            if (retry)
+            {
+                // A broken stream can still have produced a cached result on the server.
+                var response = await TranslationApi.SendWithResultAsync<bool,MangaHub.Core.Dto.ReaderTranslation>(
+                    HttpMethod.Post, $"{root}/{index}", true, ct);
+                return new(false, response.Value, response.Error);
+            }
+            await TranslationApi.ReadJsonLinesAsync<MangaHub.Core.Dto.TranslationPageEvent>(
+                $"{root}/{index}/stream", message =>
+                {
+                    if (ct.IsCancellationRequested) return;
+                    if (!message.Generating) result = message;
+                    else
+                    {
+                        generatingPage = index;
+                        if (page == index) StateHasChanged();
+                    }
+                }, ct, HttpMethod.Post);
+        }
+        catch (HttpRequestException ex) when (ex.StatusCode is System.Net.HttpStatusCode.Unauthorized
+            or System.Net.HttpStatusCode.Forbidden or System.Net.HttpStatusCode.NotFound)
+        {
+            return new(false, Error: "Translation unavailable for this session.");
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or IOException or System.Text.Json.JsonException)
+        {
+            ct.ThrowIfCancellationRequested();
+        }
+        return result ?? new(false, Error: "Translation interrupted.", Retryable: true);
+    }
+
     private int page;
     private Guid loadedChapterId;
     private Guid prefetchedChapterId;
@@ -366,6 +410,8 @@
             generatingPage = null;
             translations.Clear();
             translationErrors.Clear();
+            retryWhenVisible.Clear();
+            budgetExhausted = false;
             original = false;
         }
         if (loadedChapterId != ChapterId)

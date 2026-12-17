@@ -12,6 +12,7 @@ public sealed partial class ReaderTranslations(ExtractionRepository repo, MangaH
     private static readonly SemaphoreSlim PageSlot = new(1);
     private static int waitingReaders;
     private const string Prompt = "prompt-1";
+    internal const string BudgetExhausted = "Daily translation limit reached. Original page shown.";
     private const string Root = "MangaHub:Extraction:Beta:";
     private string Model => config["MangaHub:IssueProposals:Model"] ?? "";
     public bool Configured => repo.Enabled && translator.Enabled && config.GetValue<bool>(Root + "Enabled");
@@ -210,7 +211,7 @@ public sealed partial class ReaderTranslations(ExtractionRepository repo, MangaH
             {
                 // The single API owns PageSlot. Reserve before sending, including interrupted attempts.
                 if (await Used(today, ct) >= policy.DailyPages)
-                    throw new ArgumentException("Daily translation limit reached. Original page shown.");
+                    throw new ArgumentException(BudgetExhausted);
                 if (generating != null) await generating();
                 await Put("usage", measureKey, new Measurement(visit.Version, "failed", -1, 0, false), ct);
             }

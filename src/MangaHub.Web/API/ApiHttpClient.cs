@@ -43,12 +43,13 @@ public sealed class ApiHttpClient(HttpClient http, SessionTokenStore tokens)
         return response.IsSuccessStatusCode ? await ReadJsonOrDefaultAsync<TResponse>(response) : default;
     }
 
-    public async Task<ApiCallResult<TResponse>> SendWithResultAsync<TRequest, TResponse>(HttpMethod method, string url, TRequest payload)
+    public async Task<ApiCallResult<TResponse>> SendWithResultAsync<TRequest, TResponse>(HttpMethod method, string url, TRequest payload,
+        CancellationToken cancellationToken = default)
     {
         using var request = new HttpRequestMessage(method, url) { Content = JsonContent.Create(payload) };
         await AddAuthorizationAsync(request);
         request.SetBrowserRequestCredentials(BrowserRequestCredentials.Include);
-        using var response = await http.SendAsync(request);
+        using var response = await http.SendAsync(request, cancellationToken);
         var mediaType = response.Content.Headers.ContentType?.MediaType;
         if (string.Equals(mediaType, "text/html", StringComparison.OrdinalIgnoreCase))
             return new ApiCallResult<TResponse>(default, (int)response.StatusCode, DescribeUnexpectedResponse(response));

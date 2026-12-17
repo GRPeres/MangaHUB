@@ -61,11 +61,15 @@ public sealed class ReaderTranslationsController(CurrentUserService users, Reade
             var page = await beta.Page(account, session, chapter, index, ct, () => Send(new(true)));
             result = new(false, page, page == null ? "Translation unavailable. Showing original." : null);
         }
-        catch (ArgumentException ex) { result = new(false, Error: ex.Message); }
+        catch (ArgumentException ex)
+        {
+            result = new(false, Error: ex.Message, Retryable: ex.Message == LabTranslator.InvalidRegions,
+                BudgetExhausted: ex.Message == ReaderTranslations.BudgetExhausted);
+        }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
             log.LogWarning(ex, "Translation unavailable for {Chapter} page {Index}", chapter, index);
-            result = new(false, Error: "Translation unavailable. Retry or read the original.");
+            result = new(false, Error: "Translation unavailable. Retry or read the original.", Retryable: true);
         }
         await Send(result);
     }

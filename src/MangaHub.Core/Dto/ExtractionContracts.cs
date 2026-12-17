@@ -4,7 +4,8 @@ public record BetaSettings(bool Available, bool Enabled, string[] Targets, strin
 public record TranslationPolicy(bool Enabled, int DailyPages, string Mode);
 public record ReaderBubble(double[] Bounds, string Text, double[][][]? Polygons = null);
 public record ReaderTranslation(string Target, int Width, int Height, ReaderBubble[] Bubbles, bool Fallback);
-public record TranslationPageEvent(bool Generating, ReaderTranslation? Page = null, string? Error = null);
+public record TranslationPageEvent(bool Generating, ReaderTranslation? Page = null, string? Error = null,
+    bool Retryable = false, bool BudgetExhausted = false);
 public record TranslationReview(int Naturalness, int Readability, int Coherence, int Placement,
     string? Comment, int? ProblemPage);
 public record TranslationGroup(string Version, int Started, int Finished, int Abandoned, int Reviews,

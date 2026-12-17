@@ -25,7 +25,8 @@ public sealed class LabTranslator(ExtractionRepository repo, ChatGptProposalProv
 
     public async Task<TranslationBatch> Translate(TranslationRequest request, CancellationToken ct, bool reader = false)
     {
-        if (!await Slot.WaitAsync(0, ct)) throw new ArgumentException("Another translation is in progress.");
+        if (reader) await Slot.WaitAsync(ct);
+        else if (!await Slot.WaitAsync(0, ct)) throw new ArgumentException("Another translation is in progress.");
         try
         {
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -119,12 +120,14 @@ public sealed class LabTranslator(ExtractionRepository repo, ChatGptProposalProv
         }
     }
 
+    internal const string InvalidRegions = "The translation did not match the extracted regions. Try a smaller group.";
+
     public static TranslatedLine[] Parse(string json, HashSet<(int, int)> expected)
     {
         using var doc = JsonDocument.Parse(json);
         var remaining = new HashSet<(int, int)>(expected);
         var lines = new List<TranslatedLine>();
-        const string message = "The translation did not match the extracted regions. Try a smaller group.";
+        const string message = InvalidRegions;
         if (doc.RootElement.ValueKind != JsonValueKind.Array) throw new ArgumentException(message);
         foreach (var item in doc.RootElement.EnumerateArray())
         {

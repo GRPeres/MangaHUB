@@ -31,3 +31,34 @@ for (const complete of [true, false]) {
         await expect.poll(() => requests).toEqual(complete ? ['cached'] : ['cached', 1, 3, 4]);
     });
 }
+
+for (const limited of [false, true]) {
+    test(limited ? 'daily limit stops preloads until manual retry' : 'interrupted preload recovers on arrival without blocking later pages', async ({ page }) => {
+        const requests = [];
+        const image = await (await page.request.get('/icon-512.png')).body();
+        await page.route('**/api/read/**', route => route.fulfill({ contentType: 'image/png', body: image }));
+        await page.route('**/api/admin/reader-translations/**', route => {
+            const path = route.request().url().split(chapter + '/').pop();
+            if (path === 'cached') return route.fulfill({ json: { 0: translation(0), 3: translation(3), 4: translation(4) } });
+            requests.push(path);
+            if (path === '1') return route.fulfill({ json: translation(1) });
+            const event = requests.length > 1
+                ? { generating: false, page: translation(parseInt(path)) }
+                : limited ? { generating: false, budgetExhausted: true, error: 'Daily limit reached' } : { generating: true };
+            return route.fulfill({ contentType: 'application/x-ndjson', body: JSON.stringify(event) + '\n' });
+        });
+        await page.goto('/reader/' + chapter + '/6?translation=' + session + '&target=en');
+        await expect(page.locator('.translation')).toHaveText('Dialogue 0');
+        await expect.poll(() => requests).toEqual(limited ? ['1/stream'] : ['1/stream', '2/stream']);
+        await page.locator('.reader-page-hit-area-next').tap();
+        if (limited) {
+            const retry = page.getByRole('button', { name: 'Retry translation' });
+            await expect(retry).toBeVisible();
+            expect(requests).toEqual(['1/stream']);
+            await retry.tap();
+        }
+        await expect(page.locator('.translation')).toHaveText('Dialogue 1');
+        await expect(page.locator('.translation-state')).toHaveCount(0);
+        await expect.poll(() => requests).toEqual(limited ? ['1/stream', '1/stream', '2/stream'] : ['1/stream', '2/stream', '1']);
+    });
+}
