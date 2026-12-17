@@ -15,9 +15,18 @@ namespace MangaHub.Api.Services;
 public sealed class MangaDexTranslationCoverageService(
     MangaHubDbContext db,
     AdminIssueNotificationService issueNotifications,
-    ILogger<MangaDexTranslationCoverageService> logger)
+    ILogger<MangaDexTranslationCoverageService> logger,
+    ReaderTranslations? translations = null)
 {
     private const decimal GapThreshold = 2m;
+
+    public async Task RefreshOpenAsync(Guid entry, CancellationToken ct)
+    {
+        if (await db.AdminIssues.AnyAsync(i => i.SubjectId == entry && i.Status == "open"
+            && i.SubjectType == AdminIssueTypes.CatalogManga
+            && (i.Kind == AdminIssueTypes.MangaDexLanguageCoverage || i.Kind == AdminIssueTypes.MangaDexTranslationAbandoned), ct))
+            await RunAsync(entry, ct);
+    }
 
     public Task<TranslationCoverageCheckResult> RunAsync(CancellationToken cancellationToken) => RunAsync(null, cancellationToken);
 
@@ -31,6 +40,7 @@ public sealed class MangaDexTranslationCoverageService(
                 && (mangaEntryId == null || manga.Id == mangaEntryId)
                 && (shelf.ReadingStatus == "reading" || shelf.ReadingStatus == "paused")
             select new ShelfLanguageContext(
+                user.Id,
                 manga.Id,
                 manga.Title,
                 manga.FallbackReaderUrl,
@@ -61,6 +71,13 @@ public sealed class MangaDexTranslationCoverageService(
                 && (mangaEntryId == null || issue.SubjectId == mangaEntryId)
                 && issue.Status == "open")
             .ToListAsync(cancellationToken);
+
+        // Readers with identical preferences may have different beta access.
+        var ready = new Dictionary<(Guid User, Guid Entry), decimal?>();
+        if (translations is { Configured: true })
+            foreach (var user in shelves.Select(s => s.UserId).Distinct())
+                foreach (var (entry, chapter) in await translations.ReadyChapters(user, cancellationToken))
+                    ready[(user, entry)] = chapter;
 
         var evaluated = 0;
         var openedOrUpdated = 0;
@@ -94,7 +111,8 @@ public sealed class MangaDexTranslationCoverageService(
                 .Max();
             decimal? externalCoverage = latestExternalReaderChapter > 0m ? latestExternalReaderChapter : null;
             var affected = mangaShelves
-                .Select(item => Evaluate(item, latest, allLanguageLatest, externalCoverage))
+                .Select(item => Evaluate(item, latest, allLanguageLatest, externalCoverage,
+                    ready.GetValueOrDefault((item.UserId, item.MangaEntryId))))
                 .Where(item => item.Gap > GapThreshold)
                 .GroupBy(item => string.Join(",", item.PreferredLanguages), StringComparer.OrdinalIgnoreCase)
                 .Select(group => group.OrderByDescending(item => item.Gap).First())
@@ -109,7 +127,7 @@ public sealed class MangaDexTranslationCoverageService(
                     recovered.ReviewState = "auto_resolved";
                     recovered.ResolvedAt = now;
                     recovered.UpdatedAt = now;
-                    recovered.ResolutionNote = "Recorded readable coverage, including any external reader, is within two chapters of the latest MangaDex language.";
+                    recovered.ResolutionNote = "Readable coverage across preferred languages, external readers and completed MangaHub translations is within two chapters of the latest MangaDex release.";
                     resolved++;
                 }
                 continue;
@@ -129,6 +147,7 @@ public sealed class MangaDexTranslationCoverageService(
                     preferredLanguages = item.PreferredLanguages,
                     latestPreferredLanguageChapter = item.PreferredLatest,
                     latestExternalReaderChapter = item.ExternalLatest,
+                    latestMangaHubTranslationChapter = item.TranslatedLatest,
                     latestReadableChapter = item.ReadableLatest,
                     chaptersBehind = item.Gap
                 }),
@@ -177,6 +196,14 @@ public sealed class MangaDexTranslationCoverageService(
         return new TranslationCoverageCheckResult(evaluated, openedOrUpdated, resolved);
     }
 
+    public async Task<bool> HasSufficientFallbackCoverageAsync(Guid userId, Guid mangaEntryId, CancellationToken cancellationToken)
+    {
+        if (translations is { Configured: true }
+            && (await translations.ReadyChapters(userId, cancellationToken)).TryGetValue(mangaEntryId, out var translated)
+            && await WithinThresholdAsync(mangaEntryId, translated, cancellationToken)) return true;
+        return await HasSufficientExternalCoverageAsync(userId, mangaEntryId, cancellationToken);
+    }
+
     public async Task<bool> HasSufficientExternalCoverageAsync(Guid userId, Guid mangaEntryId, CancellationToken cancellationToken)
     {
         var shelf = await db.UserMangaEntries.AsNoTracking()
@@ -217,15 +244,19 @@ public sealed class MangaDexTranslationCoverageService(
             shelf.CitedExternalChapter, LanguagePreferences.Parse(shelf.PreferredLanguage));
         if (cited is { } chapter) externalLatest = Math.Max(externalLatest, chapter);
         if (externalLatest < 0m) return false;
+        return await WithinThresholdAsync(mangaEntryId, externalLatest, cancellationToken);
+    }
 
+    private async Task<bool> WithinThresholdAsync(Guid mangaEntryId, decimal readable, CancellationToken cancellationToken)
+    {
         var latest = await db.MangaDexLanguageLatestChapters.AsNoTracking()
             .Where(chapter => chapter.MangaEntryId == mangaEntryId)
             .Select(chapter => (decimal?)chapter.LatestChapter)
             .MaxAsync(cancellationToken);
-        return latest is not null && latest.Value - externalLatest <= GapThreshold;
+        return latest is not null && latest.Value - readable <= GapThreshold;
     }
 
-    private static TranslationCoverageEvaluation Evaluate(ShelfLanguageContext shelf, IReadOnlyList<MangaDexLanguageLatestChapter> latest, decimal allLanguageLatest, decimal? externalCoverage)
+    private static TranslationCoverageEvaluation Evaluate(ShelfLanguageContext shelf, IReadOnlyList<MangaDexLanguageLatestChapter> latest, decimal allLanguageLatest, decimal? externalCoverage, decimal? translatedLatest)
     {
         var preferredLanguages = LanguagePreferences.Parse(shelf.PreferredLanguage);
         var preferredLatest = latest
@@ -236,8 +267,8 @@ public sealed class MangaDexTranslationCoverageService(
         var cited = CitedChapter(shelf.FallbackReaderUrl, shelf.CitedExternalSource, shelf.CitedExternalLanguage,
             shelf.CitedExternalChapter, preferredLanguages);
         if (cited is { } chapter && (externalLatest is null || chapter > externalLatest)) externalLatest = chapter;
-        var readableLatest = externalLatest.HasValue && (!preferredLatest.HasValue || externalLatest.Value > preferredLatest.Value) ? externalLatest : preferredLatest;
-        return new TranslationCoverageEvaluation(preferredLanguages, preferredLatest, externalLatest, readableLatest, allLanguageLatest - (readableLatest ?? 0m));
+        var readableLatest = new[] { preferredLatest, externalLatest, translatedLatest }.Max();
+        return new TranslationCoverageEvaluation(preferredLanguages, preferredLatest, externalLatest, translatedLatest, readableLatest, allLanguageLatest - (readableLatest ?? 0m));
     }
 
     private static decimal? CitedChapter(string fallback, string source, string language, decimal? chapter, IReadOnlyList<string> preferred) =>
@@ -301,6 +332,7 @@ public sealed class MangaDexTranslationCoverageService(
     }
 
     private sealed record ShelfLanguageContext(
+        Guid UserId,
         Guid MangaEntryId,
         string Title,
         string FallbackReaderUrl,
@@ -311,7 +343,7 @@ public sealed class MangaDexTranslationCoverageService(
         string PreferredLanguage,
         string CurrentChapter,
         string ExternalReaderLatestChapter);
-    private sealed record TranslationCoverageEvaluation(IReadOnlyList<string> PreferredLanguages, decimal? PreferredLatest, decimal? ExternalLatest, decimal? ReadableLatest, decimal Gap);
+    private sealed record TranslationCoverageEvaluation(IReadOnlyList<string> PreferredLanguages, decimal? PreferredLatest, decimal? ExternalLatest, decimal? TranslatedLatest, decimal? ReadableLatest, decimal Gap);
 }
 
 public sealed record TranslationCoverageCheckResult(int EvaluatedManga, int OpenedOrUpdatedIssues, int ResolvedIssues);

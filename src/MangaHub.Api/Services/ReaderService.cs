@@ -651,7 +651,7 @@ public sealed class ReaderService(
         var shelfEntry = await shelf.GetWithMangaAsync(userId, entryId, cancellationToken);
         var manga = shelfEntry?.MangaEntry;
         if (manga is null || string.IsNullOrWhiteSpace(manga.MangaDexId)) return manga?.FallbackReaderUrl ?? "";
-        if (coverage is not null && await coverage.HasSufficientExternalCoverageAsync(userId, entryId, cancellationToken))
+        if (coverage is not null && await coverage.HasSufficientFallbackCoverageAsync(userId, entryId, cancellationToken))
         {
             await coverage.RunAsync(entryId, cancellationToken);
         }

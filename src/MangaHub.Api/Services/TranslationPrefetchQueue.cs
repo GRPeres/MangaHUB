@@ -9,6 +9,7 @@ public enum TranslationPriority { Reading, Update, Planned }
 public sealed record TranslationTask(Guid User, Guid Entry, Guid Chapter, TranslationPriority Priority)
 {
     internal (string Version, string FileHash, int Pages)? StartedWith { get; set; }
+    internal bool Published { get; set; }
 }
 
 // Deduplicate repeated sweeps. Requeue after each page so a reader can jump ahead of Planned.
@@ -50,6 +51,9 @@ public sealed class TranslationPrefetchQueue(IServiceScopeFactory scopes, ILogge
                 using var scope = scopes.CreateScope();
                 again = await scope.ServiceProvider.GetRequiredService<ReaderTranslations>()
                     .WarmPage(work.job, work.index, stoppingToken);
+                if (work.job.Published)
+                    await scope.ServiceProvider.GetRequiredService<MangaDexTranslationCoverageService>()
+                        .RefreshOpenAsync(work.job.Entry, stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { return; }
             catch (Exception ex)
@@ -114,6 +118,7 @@ public sealed partial class ReaderTranslations
         if (await ProcessPage(job.User, visit, index, true, ct) == null) return false;
         if (index + 1 < visit.Pages) return true;
         await Put("source-ready", key, ready, ct);
+        job.Published = true;
         return false;
     }
 

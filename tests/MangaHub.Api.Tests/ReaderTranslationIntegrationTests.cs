@@ -248,6 +248,30 @@ public sealed class ReaderTranslationIntegrationTests
                     stream.WriteByte(24);
                 }
             Assert.Equal(1m, (await service.ReadyChapters(a.Id, default))[manga.Id]);
+            var coverage = new MangaDexTranslationCoverageService(db,
+                new AdminIssueNotificationService(db, Microsoft.Extensions.Options.Options.Create(new MangaHubOptions()),
+                    NullLogger<AdminIssueNotificationService>.Instance),
+                NullLogger<MangaDexTranslationCoverageService>.Instance, service);
+            progress.ReadingStatus = "reading";
+            b.PreferredLanguage = a.PreferredLanguage;
+            var other = new UserMangaEntry { UserId = b.Id, MangaEntry = manga, ReadingStatus = "paused" };
+            db.UserMangaEntries.Add(other);
+            var latest = await db.MangaDexLanguageLatestChapters.SingleAsync();
+            latest.LatestChapter = 4;
+            await db.SaveChangesAsync();
+            Assert.Equal(1, (await coverage.RunAsync(default)).OpenedOrUpdatedIssues);
+            Assert.False(await coverage.HasSufficientFallbackCoverageAsync(a.Id, manga.Id, default));
+            latest.LatestChapter = 3;
+            await db.SaveChangesAsync();
+            Assert.True(await coverage.HasSufficientFallbackCoverageAsync(a.Id, manga.Id, default));
+            Assert.False(await coverage.HasSufficientFallbackCoverageAsync(b.Id, manga.Id, default));
+            await coverage.RefreshOpenAsync(manga.Id, default);
+            var gap = await db.AdminIssues.SingleAsync(i => i.Kind == AdminIssueTypes.MangaDexLanguageCoverage);
+            Assert.Equal("open", gap.Status);
+            other.ReadingStatus = "done";
+            await db.SaveChangesAsync();
+            await coverage.RefreshOpenAsync(manga.Id, default);
+            Assert.Equal("resolved", gap.Status);
             var restored = await service.Attach(a.Id, new("/reader?test=1", "1", 2) { CachedChapterId = saver.Id },
                 ["pt-BR"], default);
             var session = Guid.Parse(restored.ReaderUrl.Split("&translation=")[1].Split('&')[0]);
@@ -262,6 +286,7 @@ public sealed class ReaderTranslationIntegrationTests
             }
             await Assert.ThrowsAsync<ArgumentException>(() => service.Page(a.Id, session, saver.Id, 1, default));
             Assert.Empty(await service.ReadyChapters(a.Id, default));
+            Assert.Equal(1, (await coverage.RunAsync(default)).OpenedOrUpdatedIssues);
             Assert.Equal(2, local.Calls);
             await service.Put("policy", "current", new TranslationPolicy(false, 50, "text"), default);
             Assert.Null(await service.Page(a.Id, first, c.Id, 0, default));
