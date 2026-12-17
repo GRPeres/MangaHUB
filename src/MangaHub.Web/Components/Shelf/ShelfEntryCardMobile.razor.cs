@@ -43,13 +43,17 @@ public partial class ShelfEntryCardMobile
     private decimal? ExternalLatestChapter => TryGetChapterNumber(Entry.ExternalReaderLatestChapter);
     private decimal? LatestChapter => ShelfReleaseProgress.LatestChapter(HasMangaDexLink, PreferredLatestChapter, Entry.ExternalReaderLatestChapter);
     private string LatestChapterValue => LatestChapter is not null ? $"Ch. {LatestChapter.Value:0.###}" : Entry.ChapterCount is null ? "Unknown" : $"Ch. {Entry.ChapterCount}";
-    private int NewChapterCount => ShelfReleaseProgress.NewChapterCount(Entry.CurrentChapter, Entry.IsRead, HasMangaDexLink, PreferredLatestChapter, Entry.ExternalReaderLatestChapter, Entry.CurrentChapterIsPreferredLanguage);
+    private int NewChapterCount => Entry.TranslatableBacklog ?? ShelfReleaseProgress.NewChapterCount(Entry.CurrentChapter, Entry.IsRead, HasMangaDexLink, PreferredLatestChapter, Entry.ExternalReaderLatestChapter, Entry.CurrentChapterIsPreferredLanguage);
     private bool HasNewChapters => NewChapterCount > 0;
     private bool ShowsCurrentChapterReminder => !HasNewChapters
         && Entry.IsManualReleaseCheckDue
         && !string.IsNullOrWhiteSpace(Entry.CurrentChapter);
     private string CardClass => HasNewChapters ? "mh-mobile-shelf-card mh-mobile-shelf-has-release" : "mh-mobile-shelf-card";
-    private string ProgressHint => !HasMangaDexLink && HasNewChapters ? $"{NewChapterCount} found externally" : Entry.IsManualReleaseCheckDue && !HasNewChapters ? "Check external reader" : !HasMangaDexLink ? "MangaDex sync unavailable" : HasNewChapters ? $"{NewChapterCount} new chapter{(NewChapterCount == 1 ? "" : "s")}" : $"Newest {LatestChapterValue}";
+    private string ProgressHint => Entry.TranslatableBacklog != null ? $"Ready through {LatestChapterValue}"
+        : !HasMangaDexLink && HasNewChapters ? $"{NewChapterCount} found externally"
+        : Entry.IsManualReleaseCheckDue && !HasNewChapters ? "Check external reader"
+        : !HasMangaDexLink ? "MangaDex sync unavailable"
+        : HasNewChapters ? $"{NewChapterCount} new chapter{(NewChapterCount == 1 ? "" : "s")}" : $"Newest {LatestChapterValue}";
     private string ProgressScheme => HasNewChapters ? "release" : "secondary";
     private string StatusScheme => StatusLabel.ToLowerInvariant() switch { "reading" => "deep", "done" => "soft", "paused" => "warm", "planned" => "secondary", "dropped" => "ink", _ => "primary" };
     private string MetadataTitleId => $"mobile-shelf-metadata-{Entry.Id:N}";

@@ -107,10 +107,38 @@ public sealed class ShelfRepository(MangaHubDbContext db)
                 languageCodes.Contains(x.CurrentChapterLanguage)))
             .ToListAsync(cancellationToken);
         var entriesById = entries.ToDictionary(entry => entry.Id, entry => WithTranslation(entry, ready));
+        if (ready is { Count: > 0 })
+            await AddTranslatableBacklog(entriesById, ready, cancellationToken);
         var manualReleaseCheckById = orderingEntriesWithReleaseState.ToDictionary(entry => entry.Id, entry => entry.IsManualReleaseCheckDue);
         return orderedIds
             .Select(id => entriesById[id] with { IsManualReleaseCheckDue = manualReleaseCheckById[id] })
             .ToList();
+    }
+
+    // Only extend the badge, never the readable chapter used for Updates membership.
+    private async Task AddTranslatableBacklog(Dictionary<Guid, MangaEntryResponse> entries,
+        IReadOnlyDictionary<Guid, decimal> ready, CancellationToken ct)
+    {
+        var ids = entries.Values.Where(e => ready.TryGetValue(e.Id, out var chapter)
+            && ShelfReleaseProgress.NewChapterCount(e.CurrentChapter, e.IsRead, true, chapter, "", true) > 0)
+            .Select(e => e.Id).ToArray();
+        if (ids.Length == 0) return;
+
+        var sources = await db.MangaDexLanguageLatestChapters.AsNoTracking()
+            .Where(l => ids.Contains(l.MangaEntryId))
+            .Select(l => new { l.MangaEntryId, l.Language, l.LatestChapter })
+            .ToListAsync(ct);
+        foreach (var group in sources.Where(l => ExtractionRepository.Engines(l.Language).Length > 0)
+                     .GroupBy(l => l.MangaEntryId))
+        {
+            var entry = entries[group.Key];
+            var readable = ShelfReleaseProgress.NewChapterCount(entry.CurrentChapter, entry.IsRead, true,
+                entry.MangaDexPreferredLanguageLatestChapter, entry.ExternalReaderLatestChapter, entry.CurrentChapterIsPreferredLanguage);
+            var backlog = ShelfReleaseProgress.NewChapterCount(entry.CurrentChapter, entry.IsRead, true,
+                group.Max(l => l.LatestChapter), "");
+            if (backlog > readable && readable > 0)
+                entries[group.Key] = entry with { TranslatableBacklog = backlog };
+        }
     }
 
     public async Task<ShelfSectionSummaryResponse> GetSectionSummaryAsync(Guid userId, IReadOnlyList<string> preferredLanguages, DateTimeOffset manualCheckDueBefore, CancellationToken cancellationToken, IReadOnlyDictionary<Guid, decimal>? ready = null)

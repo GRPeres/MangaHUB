@@ -55,14 +55,15 @@ public partial class ShelfEntryCard
     private string LatestChapterValue => LatestChapter is not null
         ? $"Ch. {LatestChapter.Value:0.###}"
         : Entry.ChapterCount is null ? "Unknown" : $"Ch. {Entry.ChapterCount}";
-    private int NewChapterCount => ShelfReleaseProgress.NewChapterCount(Entry.CurrentChapter, Entry.IsRead, HasMangaDexLink, PreferredLatestChapter, Entry.ExternalReaderLatestChapter, Entry.CurrentChapterIsPreferredLanguage);
+    private int NewChapterCount => Entry.TranslatableBacklog ?? ShelfReleaseProgress.NewChapterCount(Entry.CurrentChapter, Entry.IsRead, HasMangaDexLink, PreferredLatestChapter, Entry.ExternalReaderLatestChapter, Entry.CurrentChapterIsPreferredLanguage);
     private bool HasNewChapters => NewChapterCount > 0;
     private bool IsMangaDexSyncOverdue => HasMangaDexLink
         && Entry.MangaDexLastSyncedAt is not null
         && Entry.MangaDexLastSyncedAt < DateTimeOffset.UtcNow.AddHours(-30);
     private string CardClass => HasNewChapters ? "mh-row-card mh-row-card-has-release" : "mh-row-card";
     private string ProgressTileClass => HasNewChapters ? "mh-entry-stat-tile mh-entry-release-tile" : "mh-entry-stat-tile";
-    private string ProgressHint => !HasMangaDexLink && HasNewChapters
+    private string ProgressHint => Entry.TranslatableBacklog != null ? $"Ready through {LatestChapterValue}"
+        : !HasMangaDexLink && HasNewChapters
         ? $"{NewChapterCount} found externally"
         : Entry.IsManualReleaseCheckDue && !HasNewChapters
         ? "Check external reader"

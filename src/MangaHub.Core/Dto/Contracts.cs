@@ -164,7 +164,10 @@ public sealed record MangaEntryResponse(
     DateTimeOffset? LastExternalReaderVerifiedAt = null,
     string ExternalReaderLatestChapter = "",
     string CurrentChapterLanguage = "",
-    bool CurrentChapterIsPreferredLanguage = false);
+    bool CurrentChapterIsPreferredLanguage = false)
+{
+    public int? TranslatableBacklog { get; init; }
+}
 
 public sealed record ExternalReaderCheckInResponse(
     Guid MangaEntryId,

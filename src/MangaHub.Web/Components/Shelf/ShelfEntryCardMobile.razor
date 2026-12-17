@@ -37,7 +37,7 @@
             <div class="mh-mobile-card-control-spacer" aria-hidden="@(!HasNewChapters && !ShowsCurrentChapterReminder)">
                 @if (HasNewChapters)
                 {
-                    <div class="mh-mobile-shelf-release" aria-label="@($"{NewChapterCount} new chapters, latest {LatestChapterValue}")">
+                    <div class="mh-mobile-shelf-release" aria-label="@(Entry.TranslatableBacklog != null ? $"{NewChapterCount} translatable chapters, ready through {LatestChapterValue}" : $"{NewChapterCount} new chapters, latest {LatestChapterValue}")">
                         <span>New</span>
                         <strong>+@NewChapterCount</strong>
                     </div>
