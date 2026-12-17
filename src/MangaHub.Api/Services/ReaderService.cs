@@ -151,7 +151,7 @@ public sealed class ReaderService(
                         }
                         throw new MangaDexLanguageFallbackRequiredException(availableLanguages);
                     }
-                    if (afterCachedChapterId is not null
+                    if (updateReadingProgress && afterCachedChapterId is not null
                         && CanMarkShelfEntryDone(shelfEntry, current.ChapterNumber)
                         && await IsPublishingCompleteAsync(entry, cancellationToken))
                     {
@@ -940,7 +940,7 @@ public sealed class ReaderService(
     private static bool HasZeroBasedSeriesStart(IReadOnlyList<MangaSourceChapter> chapters) =>
         chapters.Any(chapter => HasExactChapter(chapter.Number, "0"));
 
-    private static bool IsChapterJump(string currentChapter, string nextChapter)
+    internal static bool IsChapterJump(string currentChapter, string nextChapter)
     {
         if (!TryGetChapterParts(currentChapter, out var currentParts)
             || !TryGetChapterParts(nextChapter, out var nextParts)

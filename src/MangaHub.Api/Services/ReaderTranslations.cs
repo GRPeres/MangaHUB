@@ -6,7 +6,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace MangaHub.Api.Services;
 
-public sealed class ReaderTranslations(ExtractionRepository repo, MangaHubDbContext db, LabTranslator translator,
+public sealed partial class ReaderTranslations(ExtractionRepository repo, MangaHubDbContext db, LabTranslator translator,
     ExtractionWorker ocr, IConfiguration config)
 {
     private static readonly SemaphoreSlim PageSlot = new(1);
@@ -53,12 +53,21 @@ public sealed class ReaderTranslations(ExtractionRepository repo, MangaHubDbCont
     private static string VisitKey(Guid user, Guid session) => $"{user}/{session}";
     public async Task<ReaderLaunchResponse> Attach(Guid user, ReaderLaunchResponse launch, string[] targets, CancellationToken ct)
     {
-        var c = await db.Chapters.AsNoTracking().Include(x => x.Series).SingleAsync(x => x.Id == launch.CachedChapterId, ct);
+        var session = Guid.NewGuid();
+        var visit = await Describe(launch.CachedChapterId, VisitKey(user, session), targets, ct);
+        if (visit == null) return launch;
+        await Put("visit", visit.Key, visit, ct);
+        return launch with { ReaderUrl = launch.ReaderUrl + $"&translation={session}&target={visit.Target}" };
+    }
+
+    private async Task<Visit?> Describe(Guid chapter, string key, string[] targets, CancellationToken ct)
+    {
+        var c = await db.Chapters.AsNoTracking().Include(x => x.Series).SingleAsync(x => x.Id == chapter, ct);
         var source = c.Language.ToLowerInvariant();
         var engine = ExtractionRepository.Engines(source).FirstOrDefault();
-        if (engine == null || targets.Contains(source, StringComparer.OrdinalIgnoreCase)) return launch;
+        if (engine == null || targets.Length == 0 || targets.Contains(source, StringComparer.OrdinalIgnoreCase)) return null;
         var policy = await Policy(ct);
-        if (!policy.Enabled) return launch;
+        if (!policy.Enabled) return null;
         var target = targets[0];
         foreach (var candidate in targets)
         {
@@ -67,10 +76,8 @@ public sealed class ReaderTranslations(ExtractionRepository repo, MangaHubDbCont
                 SELECT 1 AS "Value" FROM extraction_lab WHERE kind='beta-page' AND starts_with(key,{prefix}) LIMIT 1
                 """).AnyAsync(ct)) { target = candidate; break; }
         }
-        var session = Guid.NewGuid();
-        await Put("visit", VisitKey(user, session), new Visit(VisitKey(user, session), c.Id, c.Series!.Title, c.ChapterNumber, c.PageCount, source,
-            engine, target, policy.Mode, Version(source, target, engine, policy.Mode), DateTimeOffset.UtcNow), ct);
-        return launch with { ReaderUrl = launch.ReaderUrl + $"&translation={session}&target={target}" };
+        return new Visit(key, c.Id, c.Series!.Title, c.ChapterNumber, c.PageCount, source,
+            engine, target, policy.Mode, Version(source, target, engine, policy.Mode), DateTimeOffset.UtcNow);
     }
 
     public async Task<ReaderTranslation?> Page(Guid user, Guid session, Guid chapter, int index, CancellationToken ct)
@@ -80,6 +87,12 @@ public sealed class ReaderTranslations(ExtractionRepository repo, MangaHubDbCont
         if (visit == null || visit.Chapter != chapter || index < 0 || index >= visit.Pages ||
             visit.Started < DateTimeOffset.UtcNow.AddDays(-1) ||
             visit.Version != Version(visit.Source, visit.Target, visit.Engine, visit.Mode)) return null;
+        return await ProcessPage(user, visit, index, false, ct);
+    }
+
+    private async Task<ReaderTranslation?> ProcessPage(Guid user, Visit visit, int index, bool background, CancellationToken ct)
+    {
+        var chapter = visit.Chapter;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(85));
         ct = timeout.Token;
@@ -87,13 +100,14 @@ public sealed class ReaderTranslations(ExtractionRepository repo, MangaHubDbCont
         try
         {
             var settings = await Settings(user, ct);
-            if (!settings.Available || !settings.Enabled || !settings.Targets.Contains(visit.Target)) return null;
+            if (!settings.Available || !settings.Enabled || !settings.Targets.Contains(visit.Target)
+                || (background && LanguagePreferences.Contains(LanguagePreferences.Parse(settings.PreferredLanguages), visit.Source))) return null;
             var (page, image) = await repo.Read(chapter, index, ct, reader: true);
             var cacheKey = CacheKey(chapter, visit.Version) + index + "/" + page.Hash;
             var cached = await One<ReaderTranslation>("page", cacheKey, ct);
             if (cached != null)
             {
-                await Put("hit", key + "/" + index, visit.Version, ct);
+                if (!background) await Put("hit", visit.Key + "/" + index, visit.Version, ct);
                 return cached;
             }
             var resultKey = ExtractionRepository.ResultKey(page) + "auto/" + visit.Engine;
@@ -105,13 +119,17 @@ public sealed class ReaderTranslations(ExtractionRepository repo, MangaHubDbCont
                 await repo.Put("result", resultKey, result, ct);
             }
             var policy = await Policy(ct);
-            if (!policy.Enabled || !(await Settings(user, ct)).Enabled) return null;
+            var current = await Settings(user, ct);
+            if (!policy.Enabled || !current.Available || !current.Enabled || !current.Targets.Contains(visit.Target)
+                || policy.Mode != visit.Mode || (background && LanguagePreferences.Contains(
+                    LanguagePreferences.Parse(current.PreferredLanguages), visit.Source))) return null;
             var regions = LabTranslator.TranslationRegions(result.Output.Regions);
-            var measureKey = Day + "/" + Guid.NewGuid();
+            var today = Day + "/";
+            var measureKey = today + Guid.NewGuid();
             if (regions.Length > 0)
             {
                 // The single API owns PageSlot. Reserve before sending, including interrupted attempts.
-                if ((await All<Measurement>("usage", Day + "/", ct)).Length >= policy.DailyPages)
+                if (await Used(today, ct) >= policy.DailyPages)
                     throw new ArgumentException("Daily translation limit reached. Original page shown.");
                 await Put("usage", measureKey, new Measurement(visit.Version, "failed", -1, 0, false), ct);
             }

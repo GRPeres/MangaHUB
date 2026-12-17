@@ -17,7 +17,19 @@ public sealed class ShelfRepository(MangaHubDbContext db)
     public Task<IDbContextTransaction> BeginTransactionAsync(CancellationToken cancellationToken) =>
         db.Database.BeginTransactionAsync(cancellationToken);
 
-    public async Task<List<MangaEntryResponse>> ListEntriesAsync(Guid userId, string? status, string? section, IReadOnlyList<string> preferredLanguages, DateTimeOffset manualCheckDueBefore, int offset, int limit, CancellationToken cancellationToken)
+    private static MangaEntryResponse WithTranslation(MangaEntryResponse entry, IReadOnlyDictionary<Guid, decimal>? ready)
+    {
+        if (ready == null || !ready.TryGetValue(entry.Id, out var number)
+            || entry.MangaDexPreferredLanguageLatestChapter > number) return entry;
+        return entry with
+        {
+            MangaDexPreferredLanguageLatestChapter = number,
+            CurrentChapterIsPreferredLanguage = entry.CurrentChapterIsPreferredLanguage
+                || Services.RemoteMaintenanceService.ParseChapterNumber(entry.CurrentChapter) == number
+        };
+    }
+
+    public async Task<List<MangaEntryResponse>> ListEntriesAsync(Guid userId, string? status, string? section, IReadOnlyList<string> preferredLanguages, DateTimeOffset manualCheckDueBefore, int offset, int limit, CancellationToken cancellationToken, IReadOnlyDictionary<Guid, decimal>? ready = null)
     {
         var languageCodes = preferredLanguages.ToArray();
         var query = db.UserMangaEntries.AsNoTracking()
@@ -34,6 +46,7 @@ public sealed class ShelfRepository(MangaHubDbContext db)
         // Compute the language-aware release state from a narrow projection first. This avoids
         // pulling every cover, synopsis, and note over the database connection for one page.
         var orderingEntriesWithReleaseState = orderingEntries
+            .Select(entry => WithTranslation(entry, ready))
             .Select(entry => entry with { IsManualReleaseCheckDue = NeedsManualReleaseCheck(entry, manualCheckDueBefore) })
             .ToList();
         var orderedIds = FilterBySection(orderingEntriesWithReleaseState, section)
@@ -93,21 +106,22 @@ public sealed class ShelfRepository(MangaHubDbContext db)
                 x.CurrentChapterLanguage,
                 languageCodes.Contains(x.CurrentChapterLanguage)))
             .ToListAsync(cancellationToken);
-        var entriesById = entries.ToDictionary(entry => entry.Id);
+        var entriesById = entries.ToDictionary(entry => entry.Id, entry => WithTranslation(entry, ready));
         var manualReleaseCheckById = orderingEntriesWithReleaseState.ToDictionary(entry => entry.Id, entry => entry.IsManualReleaseCheckDue);
         return orderedIds
             .Select(id => entriesById[id] with { IsManualReleaseCheckDue = manualReleaseCheckById[id] })
             .ToList();
     }
 
-    public async Task<ShelfSectionSummaryResponse> GetSectionSummaryAsync(Guid userId, IReadOnlyList<string> preferredLanguages, DateTimeOffset manualCheckDueBefore, CancellationToken cancellationToken)
+    public async Task<ShelfSectionSummaryResponse> GetSectionSummaryAsync(Guid userId, IReadOnlyList<string> preferredLanguages, DateTimeOffset manualCheckDueBefore, CancellationToken cancellationToken, IReadOnlyDictionary<Guid, decimal>? ready = null)
     {
         var languageCodes = preferredLanguages.ToArray();
         var entries = await ProjectOrderingEntries(
                 db.UserMangaEntries.AsNoTracking().Where(entry => entry.UserId == userId),
                 languageCodes)
             .ToListAsync(cancellationToken);
-        entries = entries.Select(entry => entry with { IsManualReleaseCheckDue = NeedsManualReleaseCheck(entry, manualCheckDueBefore) }).ToList();
+        entries = entries.Select(entry => WithTranslation(entry, ready))
+            .Select(entry => entry with { IsManualReleaseCheckDue = NeedsManualReleaseCheck(entry, manualCheckDueBefore) }).ToList();
         var newReleases = entries.Count(IsReadingWithNewChapters);
         var untracked = entries.Count(entry => entry.IsManualReleaseCheckDue && !IsReadingWithNewChapters(entry));
 

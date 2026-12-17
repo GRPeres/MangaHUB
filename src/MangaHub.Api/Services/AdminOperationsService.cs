@@ -12,7 +12,8 @@ public sealed class AdminOperationsService(
     MangaHubDbContext db,
     IOptions<MangaHubOptions> options,
     IMangaDexChapterCache? mangaDexCache = null,
-    IArchiveReader? archiveReader = null)
+    IArchiveReader? archiveReader = null,
+    ReaderTranslations? translations = null)
 {
     private static readonly HashSet<string> AllowedJobTypes = ["release-sync", "mangadex-status-sync", "mangadex-language-coverage-check", "mangadex-identity-audit", "mangadex-release-stall-check", "prefetch", "mangadex-cache-cleanup", "mangadex-archive-integrity-check", "mangaupdates-sync", CatalogIdentityEnrichmentService.JobType, "library-scan", "idle-backfill"];
 
@@ -68,7 +69,7 @@ public sealed class AdminOperationsService(
             .GroupBy(entry => entry.MangaDexId, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(group => group.Key, group => group.First().Title, StringComparer.OrdinalIgnoreCase);
         var readerProgressByMangaDexId = await GetReaderProgressByMangaDexIdAsync(cancellationToken);
-        var plannedPreferences = await PlannedChapterPrefetch.ReadPreferencesAsync(db, cancellationToken);
+        var plannedPreferences = await PlannedChapterPrefetch.ReadPreferencesAsync(db, cancellationToken, translations);
         var series = await db.Series.AsNoTracking()
             .Include(item => item.Chapters)
             .Where(item => item.Source == "mangadex-cache")
@@ -407,7 +408,7 @@ public sealed class AdminOperationsService(
     private async Task<ReclaimableCacheUsage> GetReclaimableCacheUsageAsync(CancellationToken cancellationToken)
     {
         var readerProgressByMangaDexId = await GetReaderProgressByMangaDexIdAsync(cancellationToken);
-        var plannedPreferences = await PlannedChapterPrefetch.ReadPreferencesAsync(db, cancellationToken);
+        var plannedPreferences = await PlannedChapterPrefetch.ReadPreferencesAsync(db, cancellationToken, translations);
         var series = await db.Series.AsNoTracking().Include(item => item.Chapters)
             .Where(item => item.Source == "mangadex-cache")
             .ToListAsync(cancellationToken);

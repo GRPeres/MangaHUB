@@ -16,29 +16,41 @@ public sealed class ShelfService(
     IOptions<MangaHubOptions>? options = null,
     NotificationService? notifications = null,
     MangaDexTranslationCoverageService? coverage = null,
-    ILogger<ShelfService>? logger = null)
+    ILogger<ShelfService>? logger = null,
+    ReaderTranslations? translations = null)
 {
+    private async Task<Dictionary<Guid, decimal>?> Ready(MangaUser? user, CancellationToken ct)
+    {
+        if (translations == null || user == null || !CurrentUserService.IsAdmin(user)) return null;
+        try { return await translations.ReadyChapters(user.Id, ct); }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            logger?.LogWarning(ex, "Translation cache unavailable for Shelf.");
+            return null;
+        }
+    }
+
     private DateTimeOffset ManualCheckDueBefore => DateTimeOffset.UtcNow.AddDays(-Math.Clamp(options?.Value.ExternalReaderCheckIntervalDays ?? 7, 1, 90));
 
     public async Task<List<MangaEntryResponse>> ListAsync(Guid targetUserId, string? status, string? section, int offset, int limit, CancellationToken cancellationToken)
     {
         var user = await users.GetByIdAsync(targetUserId, cancellationToken);
         var languages = LanguagePreferences.Parse(user?.PreferredLanguage);
-        return await shelf.ListEntriesAsync(targetUserId, status, section, languages, ManualCheckDueBefore, offset, limit, cancellationToken);
+        return await shelf.ListEntriesAsync(targetUserId, status, section, languages, ManualCheckDueBefore, offset, limit, cancellationToken, await Ready(user, cancellationToken));
     }
 
     public async Task<ShelfSectionSummaryResponse> GetSectionSummaryAsync(Guid targetUserId, CancellationToken cancellationToken)
     {
         var user = await users.GetByIdAsync(targetUserId, cancellationToken);
         var languages = LanguagePreferences.Parse(user?.PreferredLanguage);
-        return await shelf.GetSectionSummaryAsync(targetUserId, languages, ManualCheckDueBefore, cancellationToken);
+        return await shelf.GetSectionSummaryAsync(targetUserId, languages, ManualCheckDueBefore, cancellationToken, await Ready(user, cancellationToken));
     }
 
     public async Task<List<MangaEntryResponse>> ExportAsync(Guid userId, string? section, CancellationToken cancellationToken)
     {
         var user = await users.GetByIdAsync(userId, cancellationToken);
         var languages = LanguagePreferences.Parse(user?.PreferredLanguage);
-        return await shelf.ListEntriesAsync(userId, null, section, languages, ManualCheckDueBefore, 0, int.MaxValue, cancellationToken);
+        return await shelf.ListEntriesAsync(userId, null, section, languages, ManualCheckDueBefore, 0, int.MaxValue, cancellationToken, await Ready(user, cancellationToken));
     }
 
     public async Task<MangaEntryResponse?> GetAsync(Guid userId, Guid mangaEntryId, CancellationToken cancellationToken) =>

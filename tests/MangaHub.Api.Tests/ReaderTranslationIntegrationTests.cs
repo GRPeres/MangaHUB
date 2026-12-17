@@ -4,6 +4,9 @@ using MangaHub.Api.Repositories;
 using MangaHub.Api.Services;
 using MangaHub.Core.Dto;
 using MangaHub.Core.Models;
+using MangaHub.Core.Services;
+using MangaHub.Infrastructure;
+using MangaHub.Infrastructure.Sources;
 using MangaHub.Infrastructure.Data;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -14,9 +17,24 @@ namespace MangaHub.Api.Tests;
 
 public sealed class ReaderTranslationIntegrationTests
 {
+    [Fact]
+    public void AlternativeRequiresReadableSupportedPagesAndDoesNotSkipGaps()
+    {
+        MangaHub.Core.Sources.MangaSourceChapter[] chapters = [
+            new("2", "2", "", 10, "es"), new("0", "0", "", 0, "en"),
+            new("unsupported", "0", "", 10, "xx"), new("1", "1", "", 10, "fr")
+        ];
+        Assert.Equal("1", ReaderTranslations.Alternative(chapters, "", false)?.Id);
+        Assert.Equal("1", ReaderTranslations.Alternative(chapters, "1", false)?.Id);
+        Assert.Equal("2", ReaderTranslations.Alternative(chapters, "1", true)?.Id);
+        Assert.Null(ReaderTranslations.Alternative(chapters.Take(1), "0", true));
+        Assert.Null(ReaderTranslations.Alternative(chapters, "2", true));
+    }
+
     private sealed class LocalProvider : HttpMessageHandler, IHttpClientFactory
     {
         public int Calls;
+        public int PageIndex;
         public HttpClient CreateClient(string name) => new(this, false);
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
@@ -27,8 +45,8 @@ public sealed class ReaderTranslationIntegrationTests
                     [new(1, [.1, .1, .2, .2], "Hello", 1, "dialogue", .99)], 10, 20, false))
                 });
             Calls++;
-            return Task.FromResult(new HttpResponseMessage { Content = new StringContent("""
-                data: {"type":"response.output_text.delta","delta":"[{\"page\":0,\"id\":1,\"translation\":\"Oi!\"}]"}
+            return Task.FromResult(new HttpResponseMessage { Content = new StringContent($$$$"""
+                data: {"type":"response.output_text.delta","delta":"[{\"page\":{{{{PageIndex}}}},\"id\":1,\"translation\":\"Oi!\"}]"}
                 data: {"type":"response.completed","response":{"usage":{"input_tokens":10,"output_tokens":2}}}
                 """) });
         }
@@ -109,7 +127,10 @@ public sealed class ReaderTranslationIntegrationTests
             source.Chapters.Add(new("bar", "1", "", 2, "en"));
             source.Pages["bar"] = [new(0, "https://example.org/1.jpg"), new(1, "https://example.org/2.jpg")];
             var reader = ReaderServiceTests.CreateReaderService(db, new FakeArchiveReader(), root.FullName, source);
-            using var services = new ServiceCollection().AddSingleton(service).AddSingleton(reader).BuildServiceProvider();
+            using var services = new ServiceCollection().AddSingleton(service).AddSingleton(reader)
+                .AddSingleton(db).AddSingleton(new MangaSourceRegistry([source]))
+                .AddSingleton<IMangaDexChapterCache>(new FakeMangaDexChapterCache())
+                .AddLogging().AddSingleton<TranslationPrefetchQueue>().BuildServiceProvider();
             var jobs = new ReaderPreparationService(services.GetRequiredService<IServiceScopeFactory>(), new(),
                 NullLogger<ReaderPreparationService>.Instance);
             async Task<ReaderPreparationStatus> Prepare()
@@ -139,7 +160,24 @@ public sealed class ReaderTranslationIntegrationTests
                 Assert.EndsWith("&target=pt-BR", result.ReaderUrl);
                 return Guid.Parse(result.ReaderUrl.Split("&translation=")[1].Split('&')[0]);
             }
+            var planned = new TranslationTask(a.Id, manga.Id, c.Id, TranslationPriority.Planned);
+            Assert.False(await service.WarmPage(planned, 0, default));
+            Assert.Equal(0, local.Calls);
             await service.Put("preference", a.Id.ToString(), true, default);
+            var maintenance = new RemoteMaintenanceService(services.GetRequiredService<IServiceScopeFactory>(), local,
+                Microsoft.Extensions.Options.Options.Create(new MangaHubOptions { MangaDexEnabled = true }),
+                new(), NullLogger<RemoteMaintenanceService>.Instance);
+            await maintenance.RunRequestedAsync("prefetch", default);
+            Assert.False(services.GetRequiredService<TranslationPrefetchQueue>().Enqueue(planned));
+            var protectedLanguages = await PlannedChapterPrefetch.ReadPreferencesAsync(db, default, service);
+            Assert.Contains(c.SourceId, PlannedChapterPrefetch.ProtectedChapterIds(c.Series!, protectedLanguages));
+            Assert.True(await service.WarmPage(planned, 0, default));
+            Assert.False(await service.WarmPage(planned, 1, default));
+            Assert.Empty(await service.ReadyChapters(a.Id, default));
+            Assert.Empty(await repo.List<string>("beta-hit", "", default));
+            Assert.Equal(1, local.Calls);
+            Assert.Null(c.LastReaderOpenedAt);
+            Assert.Equal("planned", (await db.UserMangaEntries.SingleAsync()).ReadingStatus);
             var automatic = await Prepare();
             Assert.Null(automatic.AvailableLanguages);
             Assert.NotNull(automatic.Launch);
@@ -156,8 +194,34 @@ public sealed class ReaderTranslationIntegrationTests
             Assert.True(await service.Finish(a.Id, first, new(5, 4, 3, 2, "small", 1), default));
             var dashboard = await service.Dashboard(default);
             var group = Assert.Single(dashboard.Groups);
-            Assert.Equal((2, 1, 1, 1, 1, 12L), (group.Started, group.Finished, group.Reviews, group.Generated, group.CacheHits, group.Tokens));
+            Assert.Equal((2, 1, 1, 1, 2, 12L), (group.Started, group.Finished, group.Reviews, group.Generated, group.CacheHits, group.Tokens));
             Assert.Equal(1, dashboard.Used);
+            await service.Put("policy", "current", new TranslationPolicy(true, 2, "hybrid"), default);
+            db.MangaDexLanguageLatestChapters.Add(new() { MangaEntryId = manga.Id, Language = "en", LatestChapter = 1 });
+            var progress = await db.UserMangaEntries.SingleAsync();
+            progress.CurrentChapter = "0";
+            progress.IsRead = true;
+            manga.MangaDexLastPrefetchedAt = null;
+            await db.SaveChangesAsync();
+            await maintenance.RunRequestedAsync("prefetch", default);
+            Assert.NotNull(manga.MangaDexLastPrefetchedAt);
+            Assert.Equal("0", progress.CurrentChapter);
+            Assert.True(progress.IsRead);
+            var update = planned with { Priority = TranslationPriority.Update };
+            Assert.True(await service.WarmPage(update, 0, default));
+            local.PageIndex = 1;
+            Assert.False(await service.WarmPage(update, 1, default));
+            Assert.Equal(2, local.Calls);
+            var ready = await service.ReadyChapters(a.Id, default);
+            Assert.Equal(1m, ready[manga.Id]);
+            Assert.Empty(await service.ReadyChapters(b.Id, default));
+            var shelf = new ShelfRepository(db);
+            var summary = await shelf.GetSectionSummaryAsync(a.Id, ["pt-br"], DateTimeOffset.MinValue, default, ready);
+            Assert.Equal(1, summary.Updates);
+            Assert.Single(await shelf.ListEntriesAsync(a.Id, null, "updates", ["pt-br"], DateTimeOffset.MinValue, 0, 6, default, ready));
+            await service.Put("preference", a.Id.ToString(), false, default);
+            Assert.Empty(await service.ReadyChapters(a.Id, default));
+            await service.Put("preference", a.Id.ToString(), true, default);
             await service.Put("preference", b.Id.ToString(), false, default);
             Assert.Null(await service.Page(b.Id, second, c.Id, 0, default));
             await service.Put("policy", "current", new TranslationPolicy(false, 50, "text"), default);

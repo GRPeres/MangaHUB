@@ -1,0 +1,148 @@
+using MangaHub.Api.Repositories;
+using MangaHub.Core.Services;
+using MangaHub.Core.Sources;
+using Microsoft.EntityFrameworkCore;
+
+namespace MangaHub.Api.Services;
+
+public enum TranslationPriority { Reading, Update, Planned }
+public sealed record TranslationTask(Guid User, Guid Entry, Guid Chapter, TranslationPriority Priority)
+{
+    internal (string Version, string FileHash, int Pages)? StartedWith { get; set; }
+}
+
+// Deduplicate repeated sweeps. Requeue after each page so a reader can jump ahead of Planned.
+public sealed class TranslationPrefetchQueue(IServiceScopeFactory scopes, ILogger<TranslationPrefetchQueue> log) : BackgroundService
+{
+    private readonly PriorityQueue<(TranslationTask Job, int Index), (TranslationPriority, long)> queue = new();
+    private readonly HashSet<(Guid, Guid)> pending = [];
+    private readonly SemaphoreSlim signal = new(0);
+    private long sequence;
+
+    public bool Enqueue(TranslationTask job)
+    {
+        lock (queue)
+        {
+            if (pending.Count >= 128 || !pending.Add((job.User, job.Chapter))) return false;
+            Schedule(job, 0, sequence++);
+            return true;
+        }
+    }
+
+    private void Schedule(TranslationTask job, int index, long order)
+    {
+        // Finish one chapter before spending the remaining budget on equal-priority titles.
+        queue.Enqueue((job, index), (job.Priority, order));
+        signal.Release();
+    }
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        while (!stoppingToken.IsCancellationRequested)
+        {
+            await signal.WaitAsync(stoppingToken);
+            (TranslationTask job, int index) work;
+            (TranslationPriority Priority, long Order) priority;
+            lock (queue) queue.TryDequeue(out work, out priority);
+            var again = false;
+            try
+            {
+                using var scope = scopes.CreateScope();
+                again = await scope.ServiceProvider.GetRequiredService<ReaderTranslations>()
+                    .WarmPage(work.job, work.index, stoppingToken);
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { return; }
+            catch (Exception ex)
+            {
+                log.LogWarning(ex, "Translation prefetch stopped at chapter {Chapter}, page {Page}", work.job.Chapter, work.index + 1);
+            }
+            lock (queue)
+            {
+                if (again) Schedule(work.job, work.index + 1, priority.Order);
+                else pending.Remove((work.job.User, work.job.Chapter));
+            }
+        }
+    }
+}
+
+public sealed partial class ReaderTranslations
+{
+    private sealed record Ready(Guid Entry, Guid Chapter, string MangaDexId, string Number, string Source,
+        string Target, string Version, string FileHash);
+
+    private Task<int> Used(string prefix, CancellationToken ct) => db.Database.SqlQuery<int>($"""
+        SELECT count(*)::integer AS "Value" FROM extraction_lab WHERE kind='beta-usage' AND starts_with(key,{prefix})
+        """).SingleAsync(ct);
+
+    public async Task<bool> CanWarm(CancellationToken ct) =>
+        Configured && await Policy(ct) is { Enabled: true } policy && await Used(Day + "/", ct) < policy.DailyPages;
+
+    public static MangaSourceChapter? Alternative(IEnumerable<MangaSourceChapter> chapters, string current, bool read)
+    {
+        var next = chapters.Where(c => c.PageCount > 0 && ExtractionRepository.Engines(c.Language.ToLowerInvariant()).Length > 0)
+            .OrderBy(c => c.Number, ChapterNumberComparer.Instance)
+            .FirstOrDefault(c => current.Length == 0 || (read
+                ? ChapterNumberComparer.Instance.Compare(c.Number, current) > 0
+                : ChapterNumberComparer.HasSameNumericParts(c.Number, current)));
+        return next != null && current.Length > 0 && ReaderService.IsChapterJump(current, next.Number) ? null : next;
+    }
+
+    public async Task<bool> WarmPage(TranslationTask job, int index, CancellationToken ct)
+    {
+        if (!await CanWarm(ct)) return false;
+        var settings = await Settings(job.User, ct);
+        if (!settings.Available || !settings.Enabled) return false;
+        var row = await (from s in db.UserMangaEntries
+                         join c in db.Chapters on s.MangaEntry!.MangaDexId equals c.Series!.ExternalId
+                         where s.UserId == job.User && s.MangaEntryId == job.Entry && c.Id == job.Chapter
+                         select new { s.CurrentChapter, s.IsRead, s.ReadingStatus, c.FileHash, c.ChapterNumber,
+                             c.PageCount, c.Series!.ExternalId }).SingleOrDefaultAsync(ct);
+        if (row == null || index < 0 || index >= row.PageCount || row.ReadingStatus is not ("reading" or "paused" or "planned")
+            || (job.Priority == TranslationPriority.Planned && (row.ReadingStatus != "planned" || row.CurrentChapter != ""))
+            || (row.CurrentChapter != "" && (ChapterNumberComparer.Instance.Compare(row.CurrentChapter, row.ChapterNumber) > 0
+                || row.IsRead && ChapterNumberComparer.HasSameNumericParts(row.CurrentChapter, row.ChapterNumber)))) return false;
+        var visit = await Describe(job.Chapter, "", settings.Targets, ct);
+        if (visit == null) return false;
+        // A changed target, model or replacement CBZ must restart from page zero on the next sweep.
+        var identity = (visit.Version, row.FileHash, visit.Pages);
+        if (index == 0) job.StartedWith = identity;
+        if (job.StartedWith != identity) return false;
+        var key = $"{job.User}/{job.Entry}/{job.Chapter}";
+        var ready = new Ready(job.Entry, job.Chapter, row.ExternalId, visit.Number, visit.Source, visit.Target, visit.Version, row.FileHash);
+        if (index == 0 && row.FileHash.Length > 0 && await One<Ready>("ready", key, ct) == ready) return false;
+        if (await ProcessPage(job.User, visit, index, true, ct) == null) return false;
+        if (index + 1 < visit.Pages) return true;
+        await Put("ready", key, ready, ct);
+        return false;
+    }
+
+    public async Task<Dictionary<Guid, decimal>> ReadyChapters(Guid user, CancellationToken ct)
+    {
+        if (!Configured) return [];
+        var settings = await Settings(user, ct);
+        if (!settings.Available || !settings.Enabled) return [];
+        var policy = await Policy(ct);
+        var ready = (await All<Ready>("ready", user + "/", ct))
+            .Where(x => settings.Targets.Contains(x.Target) && ExtractionRepository.Engines(x.Source).FirstOrDefault() is { } engine
+                && x.Version == Version(x.Source, x.Target, engine, policy.Mode)).ToArray();
+        if (ready.Length == 0) return [];
+        var ids = ready.Select(x => x.Chapter).ToArray();
+        var chapters = await db.Chapters.Where(c => ids.Contains(c.Id))
+            .Select(c => new { c.Id, c.FileHash, c.Series!.ExternalId }).ToDictionaryAsync(c => c.Id, ct);
+        var entries = ready.Select(x => x.Entry).ToArray();
+        var latest = await (from l in db.MangaDexLanguageLatestChapters
+                            join m in db.MangaEntries on l.MangaEntryId equals m.Id
+                            where entries.Contains(l.MangaEntryId)
+                            select new { l.MangaEntryId, l.Language, l.LatestChapter, m.MangaDexId }).ToListAsync(ct);
+        var result = new Dictionary<Guid, decimal>();
+        foreach (var item in ready)
+        {
+            if (chapters.TryGetValue(item.Chapter, out var c) && c.FileHash == item.FileHash && c.ExternalId == item.MangaDexId
+                && RemoteMaintenanceService.ParseChapterNumber(item.Number) is { } number
+                && latest.Any(l => l.MangaEntryId == item.Entry && l.MangaDexId == item.MangaDexId
+                    && l.Language == item.Source && l.LatestChapter >= number))
+                result[item.Entry] = Math.Max(result.GetValueOrDefault(item.Entry), number);
+        }
+        return result;
+    }
+}

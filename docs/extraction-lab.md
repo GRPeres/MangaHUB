@@ -20,7 +20,18 @@ Under Account > Reading opt in or out. The first supported language fallback
 offers enrollment; declining retains the original choices. Enrollment checks
 native languages first, then reuses matching versioned pages for the source
 chapter in preferred target order. Targets: en, pt-BR, pt, fr, es, ja.
-Only visited pages are translated. A reader session expires after 24 hours;
+Opt-in includes background translation. Release sync already collects all languages.
+The existing prefetch job checks the next update for Reading and On hiatus,
+and the opening chapter of Planned entries. Reader look-ahead has priority over
+updates, then Planned. There is no translation of the historical backlog.
+Background work can send the same text and images to OpenAI as a reader request.
+It shares the reader's daily allowance, including failed attempts, with no separate
+reserve. A stopped batch can reuse saved pages during a later eligible sweep.
+Only fully prepared chapters contribute translated availability to Shelf Updates;
+the source language is not added to account preferences or native release alerts.
+Preloading does not open a reader session or advance progress.
+
+A reader session expires after 24 hours;
 reopen from Shelf to renew. Toggle the original in the toolbar. Tap compact
 bubbles to expand. After completing a chapter, readers can rate four dimensions
 and flag a page. Reviews and session measurements are separate from general analytics.

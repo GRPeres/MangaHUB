@@ -84,15 +84,32 @@ public sealed class ReaderPreparationService(
                 using var scope = scopeFactory.CreateScope();
                 var reader = scope.ServiceProvider.GetRequiredService<ReaderService>();
                 var progress = new CallbackProgress(prefetch.Report);
-                await reader.PrefetchNextMangaDexChapterAsync(
-                    userId,
-                    entryId,
-                    afterCachedChapterId,
-                    language,
-                    imageQuality,
-                    CancellationToken.None,
-                    progress,
-                    _ => prefetch.MarkPlayable());
+                var beta = scope.ServiceProvider.GetService<ReaderTranslations>();
+                BetaSettings? settings = null;
+                if (beta?.Configured == true)
+                {
+                    try { settings = await beta.Settings(userId, CancellationToken.None); }
+                    catch (Exception ex) { logger.LogWarning(ex, "Translation settings unavailable during prefetch."); }
+                }
+                if (settings is not { Enabled: true, Available: true, PreferredLanguages: { } preferred })
+                {
+                    await reader.PrefetchNextMangaDexChapterAsync(userId, entryId, afterCachedChapterId,
+                        language, imageQuality, CancellationToken.None, progress, _ => prefetch.MarkPlayable());
+                    return;
+                }
+                Task<ReaderLaunchResponse?> Prepare(string languages, bool fallback) =>
+                    reader.PrepareMangaDexChapterAsync(userId, entryId, afterCachedChapterId, null, languages,
+                        fallback, false, CancellationToken.None, progress, updateReadingProgress: false,
+                        imageQuality: imageQuality, onPlayable: _ => prefetch.MarkPlayable(), nativeOnly: true);
+                try { await Prepare(preferred, false); }
+                catch (ReaderService.MangaDexLanguageFallbackRequiredException missing)
+                {
+                    var source = missing.Languages.FirstOrDefault(l => Repositories.ExtractionRepository.Engines(l).Length > 0);
+                    if (source != null && await beta!.CanWarm(CancellationToken.None)
+                        && await Prepare(source, true) is { } launch)
+                        scope.ServiceProvider.GetRequiredService<TranslationPrefetchQueue>()
+                            .Enqueue(new(userId, entryId, launch.CachedChapterId, TranslationPriority.Reading));
+                }
             }
             catch (Exception ex)
             {

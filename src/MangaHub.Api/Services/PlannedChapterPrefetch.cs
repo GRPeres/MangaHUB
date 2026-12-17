@@ -13,16 +13,35 @@ public static class PlannedChapterPrefetch
         SelectOpeningChapter(chapters.Where(chapter => chapter.PageCount > 0), languages,
             chapter => chapter.Language, chapter => chapter.Number);
 
-    public static async Task<Dictionary<string, string[]>> ReadPreferencesAsync(MangaHubDbContext db, CancellationToken token)
+    public static async Task<Dictionary<string, string[]>> ReadPreferencesAsync(MangaHubDbContext db, CancellationToken token,
+        ReaderTranslations? translations = null)
     {
         var planned = await (
             from shelf in db.UserMangaEntries
             join user in db.Users on shelf.UserId equals user.Id
             where shelf.ReadingStatus == "planned" && shelf.CurrentChapter == "" && shelf.MangaEntry!.MangaDexId != ""
-            select new { shelf.MangaEntry!.MangaDexId, user.PreferredLanguage }).Distinct().ToListAsync(token);
-        return planned.GroupBy(row => row.MangaDexId, StringComparer.OrdinalIgnoreCase)
+            select new { shelf.MangaEntry!.MangaDexId, user.PreferredLanguage, user.Id, user.Role }).Distinct().ToListAsync(token);
+        var preferences = planned.GroupBy(row => row.MangaDexId, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(group => group.Key, group => group.Select(row => row.PreferredLanguage).ToArray(),
                 StringComparer.OrdinalIgnoreCase);
+        if (translations?.Configured != true) return preferences;
+        foreach (var reader in planned.Where(row => row.Role == "admin").GroupBy(row => row.Id))
+        {
+            if (await translations.Settings(reader.Key, token) is not { Available: true, Enabled: true }) continue;
+            var ids = reader.Select(row => row.MangaDexId).ToArray();
+            var openings = await db.Chapters.AsNoTracking()
+                .Where(c => c.Series!.Source == "mangadex-cache" && ids.Contains(c.Series.ExternalId) && c.PageCount > 0)
+                .Select(c => new { c.Series!.ExternalId, c.Language, c.ChapterNumber }).ToListAsync(token);
+            var languages = LanguagePreferences.Parse(reader.First().PreferredLanguage);
+            foreach (var group in openings.GroupBy(c => c.ExternalId))
+            {
+                if (group.Any(c => LanguagePreferences.Contains(languages, c.Language))) continue;
+                var first = group.Where(c => Repositories.ExtractionRepository.Engines(c.Language).Length > 0)
+                    .OrderBy(c => c.ChapterNumber, ChapterNumberComparer.Instance).FirstOrDefault();
+                if (first != null) preferences[group.Key] = [..preferences[group.Key], first.Language];
+            }
+        }
+        return preferences;
     }
 
     public static HashSet<string> ProtectedChapterIds(MangaSeries series, IReadOnlyDictionary<string, string[]> preferences)

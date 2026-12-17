@@ -3,6 +3,7 @@ using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using MangaHub.Api.Repositories;
 using MangaHub.Core.Models;
 using MangaHub.Core.Services;
 using MangaHub.Core.Sources;
@@ -584,7 +585,8 @@ public sealed class RemoteMaintenanceService(
                 .Include(series => series.Chapters)
                 .Where(series => series.Source == MangaDexCacheSource)
                 .ToListAsync(cancellationToken);
-            var plannedPreferences = await PlannedChapterPrefetch.ReadPreferencesAsync(db, cancellationToken);
+            var plannedPreferences = await PlannedChapterPrefetch.ReadPreferencesAsync(db, cancellationToken,
+                scope.ServiceProvider.GetService<ReaderTranslations>());
             var batchSize = Math.Clamp(options.Value.MangaDexCacheRetentionBatchSize, 1, 100);
             var archived = 0;
             var considered = 0;
@@ -939,7 +941,7 @@ public sealed class RemoteMaintenanceService(
             where entry.MangaDexId != ""
                 && (((shelf.ReadingStatus == "reading" || shelf.ReadingStatus == "paused") && shelf.CurrentChapter != "")
                     || (shelf.ReadingStatus == "planned" && shelf.CurrentChapter == ""))
-            select new UpdatePrefetchCandidate(entry, shelf.CurrentChapter, shelf.IsRead, user.PreferredLanguage, shelf.ReadingStatus == "planned"))
+            select new UpdatePrefetchCandidate(entry, shelf.CurrentChapter, shelf.IsRead, user.PreferredLanguage, shelf.ReadingStatus == "planned", user.Id, user.Role))
             .ToListAsync(cancellationToken);
 
         if (candidates.Count == 0)
@@ -952,8 +954,21 @@ public sealed class RemoteMaintenanceService(
             .Where(latest => mangaEntryIds.Contains(latest.MangaEntryId))
             .ToListAsync(cancellationToken);
 
+        var queue = scope.ServiceProvider.GetService<TranslationPrefetchQueue>();
+        var optedIn = new HashSet<Guid>();
+        try
+        {
+            if (queue != null && scope.ServiceProvider.GetService<ReaderTranslations>() is { } translations
+                && await translations.CanWarm(cancellationToken))
+                foreach (var id in candidates.Where(c => c.Role == "admin").Select(c => c.UserId).Distinct())
+                    if (await translations.Settings(id, cancellationToken) is { Available: true, Enabled: true }) optedIn.Add(id);
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            logger.LogWarning(ex, "Translation settings unavailable; continuing native prefetch.");
+        }
         var updateCandidates = candidates
-            .Where(candidate => IsShelfUpdateCandidate(candidate, latestChapters))
+            .Where(candidate => IsShelfUpdateCandidate(candidate, latestChapters, optedIn.Contains(candidate.UserId)))
             .GroupBy(candidate => candidate.Entry.Id)
             .OrderBy(group => group.First().Entry.MangaDexLastPrefetchedAt)
             .ThenBy(group => group.Key)
@@ -977,22 +992,24 @@ public sealed class RemoteMaintenanceService(
                 entry.MangaDexLastPrefetchedAt = DateTimeOffset.UtcNow;
                 await db.SaveChangesAsync(cancellationToken);
                 var sourceChapters = await mangaDex.GetChaptersAsync(entry.MangaDexId, null, cancellationToken);
-                var nextReadableChapters = entryCandidates
-                    .Select(candidate => candidate.Planned
+                var work = new List<(UpdatePrefetchCandidate Candidate, MangaSourceChapter Chapter, bool Translate)>();
+                foreach (var candidate in entryCandidates)
+                {
+                    var native = candidate.Planned
                         ? PlannedChapterPrefetch.SelectOpeningChapter(sourceChapters, LanguagePreferences.Parse(candidate.PreferredLanguage))
-                        : FindNextReadableUpdateChapter(sourceChapters, candidate.CurrentChapter, candidate.IsRead, LanguagePreferences.Parse(candidate.PreferredLanguage)))
-                    .Where(chapter => chapter is not null)
-                    .Select(chapter => chapter!)
-                    .GroupBy(chapter => chapter.Id, StringComparer.Ordinal)
-                    .Select(group => group.First())
-                    .ToList();
-                if (nextReadableChapters.Count == 0)
+                        : FindNextReadableUpdateChapter(sourceChapters, candidate.CurrentChapter, candidate.IsRead, LanguagePreferences.Parse(candidate.PreferredLanguage));
+                    if (native != null) work.Add((candidate, native, false));
+                    else if (optedIn.Contains(candidate.UserId) &&
+                        ReaderTranslations.Alternative(sourceChapters, candidate.CurrentChapter, candidate.IsRead) is { } alternative)
+                        work.Add((candidate, alternative, true));
+                }
+                if (work.Count == 0)
                 {
                     continue;
                 }
 
                 var cacheSeries = await GetOrCreateCachedSeriesAsync(db, entry, cancellationToken);
-                foreach (var chapter in nextReadableChapters)
+                foreach (var chapter in work.OrderBy(x => x.Translate).Select(x => x.Chapter).DistinctBy(c => c.Id))
                 {
                     if (cacheSeries.Chapters.Any(cached => cached.SourceId == chapter.Id
                         && string.Equals(cached.ImageQuality, "original", StringComparison.OrdinalIgnoreCase)))
@@ -1005,6 +1022,13 @@ public sealed class RemoteMaintenanceService(
                 }
 
                 await db.SaveChangesAsync(cancellationToken);
+                foreach (var item in work.Where(x => x.Translate))
+                {
+                    var cached = cacheSeries.Chapters.First(c => c.SourceId == item.Chapter.Id
+                        && c.ImageQuality.Equals("original", StringComparison.OrdinalIgnoreCase));
+                    queue!.Enqueue(new(item.Candidate.UserId, entry.Id, cached.Id,
+                        item.Candidate.Planned ? TranslationPriority.Planned : TranslationPriority.Update));
+                }
             }
             catch (Exception ex) when (ex is HttpRequestException or JsonException or InvalidOperationException or IOException)
             {
@@ -1255,7 +1279,7 @@ public sealed class RemoteMaintenanceService(
             .OrderBy(item => item.Number)
             .ToList();
 
-    private static bool IsShelfUpdateCandidate(UpdatePrefetchCandidate candidate, IReadOnlyList<MangaDexLanguageLatestChapter> latestChapters)
+    private static bool IsShelfUpdateCandidate(UpdatePrefetchCandidate candidate, IReadOnlyList<MangaDexLanguageLatestChapter> latestChapters, bool translate)
     {
         var currentChapter = ParseChapterNumber(candidate.CurrentChapter);
         if (currentChapter is null)
@@ -1266,7 +1290,8 @@ public sealed class RemoteMaintenanceService(
         var languages = LanguagePreferences.Parse(candidate.PreferredLanguage);
         return latestChapters
             .Where(latest => latest.MangaEntryId == candidate.Entry.Id)
-            .Where(latest => LanguagePreferences.Contains(languages, latest.Language))
+            .Where(latest => LanguagePreferences.Contains(languages, latest.Language)
+                || (translate && ExtractionRepository.Engines(latest.Language).Length > 0))
             .Any(latest => latest.LatestChapter > currentChapter.Value
                 || (latest.LatestChapter == currentChapter.Value && !candidate.IsRead));
     }
@@ -1343,9 +1368,9 @@ public sealed class RemoteMaintenanceService(
         string CurrentChapter,
         bool IsRead,
         string PreferredLanguage,
-        bool Planned);
+        bool Planned, Guid UserId, string Role);
 
-    private static decimal? ParseChapterNumber(string value)
+    internal static decimal? ParseChapterNumber(string value)
     {
         var normalized = new string((value ?? "")
             .Where(character => char.IsDigit(character) || character is '.' or ',')

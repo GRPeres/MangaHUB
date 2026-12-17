@@ -98,6 +98,8 @@ builder.Services.AddHostedService<IssueProposalScheduleWorker>();
 builder.Services.AddSingleton<ChatGptProposalProvider>();
 builder.Services.AddScoped<LabTranslator>();
 builder.Services.AddScoped<ReaderTranslations>();
+builder.Services.AddSingleton<TranslationPrefetchQueue>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<TranslationPrefetchQueue>());
 builder.Services.AddScoped<OpenLibraryService>();
 builder.Services.AddScoped<MangaDexCatalogMatchService>();
 builder.Services.AddScoped<MangaDexTitleMatchService>();
