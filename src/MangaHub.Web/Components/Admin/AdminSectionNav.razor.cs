@@ -8,6 +8,7 @@ public partial class AdminSectionNav
 {
     [Inject] private NavigationManager Navigation { get; set; } = default!;
     [Inject] private AdminApiService AdminApi { get; set; } = default!;
+    [Inject] private MangaHub.Web.Services.AuthSessionService Auth { get; set; } = default!;
 
     private int _openIssueCount;
     private int _catalogCount;
@@ -20,7 +21,8 @@ public partial class AdminSectionNav
         new("issues", "Issues", Icons.Material.Filled.ReportProblem, Color.Error, IsPrimary: true, Count: _openIssueCount),
         new("operations", "Operations", Icons.Material.Filled.SettingsSuggest),
         new("archive", "Archive", Icons.Material.Filled.Archive),
-        new("rankings", "Rankings", Icons.Material.Filled.Leaderboard)
+        new("rankings", "Rankings", Icons.Material.Filled.Leaderboard),
+        .. Auth.IsAdmin ? new[] { new SectionNavigationItem("settings", "Settings", Icons.Material.Filled.Settings) } : Array.Empty<SectionNavigationItem>()
     ];
 
     private string ActiveSection => CurrentRoute switch
@@ -28,6 +30,7 @@ public partial class AdminSectionNav
         "operations" or "admin/operations" => "operations",
         "archive" or "admin/archive" => "archive",
         "admin/rankings" => "rankings",
+        "admin/settings" or "admin/translation-beta" => "settings",
         "issues" or "admin/issues" => "issues",
         _ => "catalog"
     };

@@ -1,0 +1,28 @@
+@page "/admin/settings"
+@page "/admin/translation-beta"
+@inject AuthSessionService Auth
+
+<PageTitle>Admin settings</PageTitle>
+
+@if (Auth.IsAdmin)
+{
+    <MudStack Spacing="3">
+        <AdminSectionNav />
+        <MudText Typo="Typo.h2">Admin settings</MudText>
+        <TranslationDashboard />
+    </MudStack>
+}
+else if (loaded)
+{
+    <MudAlert Severity="Severity.Error">Admin permissions are required.</MudAlert>
+}
+
+@code {
+    private bool loaded;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await Auth.GetCurrentUserAsync();
+        loaded = true;
+    }
+}
