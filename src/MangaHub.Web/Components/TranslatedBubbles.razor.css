@@ -2,6 +2,33 @@
 .sample {position:absolute;pointer-events:auto;background:transparent;cursor:zoom-in}
 .translation {position:absolute;inset:0;display:grid;align-content:center;font:600 14px/1.08 "Segoe UI",sans-serif;letter-spacing:0;padding:1px;text-align:center;text-wrap:balance;overflow:hidden;background:white;color:black;border-radius:4px}
 .translation.dark {background:#101010;color:white}
+.translation.adaptive {
+    background: transparent;
+    isolation: isolate;
+    color: var(--ink);
+    overflow-wrap: anywhere;
+    text-shadow: 0 0 2px var(--paper);
+}
+.translation.adaptive::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background: var(--wash);
+}
+.translation.artwork::before {
+    backdrop-filter: blur(4px);
+    mask-image: linear-gradient(to right,transparent,#000 7%,#000 93%,transparent),
+                linear-gradient(to bottom,transparent,#000 12%,#000 88%,transparent);
+    mask-composite: intersect;
+}
+.translation.artwork {
+    text-shadow: 0 0 1px var(--paper), 0 0 3px var(--paper), 0 0 5px var(--paper);
+}
+.translation.upright {
+    writing-mode: vertical-rl;
+    text-orientation: mixed;
+}
 @media (max-width: 900px), (pointer: coarse) {
     .sample { pointer-events:none; cursor:inherit; user-select:none }
     .translation { overflow-wrap:anywhere; text-wrap:wrap; text-size-adjust:none; -webkit-text-size-adjust:none }

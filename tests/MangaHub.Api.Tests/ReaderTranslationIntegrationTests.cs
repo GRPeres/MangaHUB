@@ -42,7 +42,8 @@ public sealed class ReaderTranslationIntegrationTests
                 return Task.FromResult(new HttpResponseMessage
                 {
                     Content = JsonContent.Create(new LabOutput(100, 100,
-                    [new(1, [.1, .1, .2, .2], "Hello", 1, "dialogue", .99)], 10, 20, false))
+                    [new(1, [.1, .1, .2, .2], "Hello", 1, "dialogue", .99,
+                        [[[.1,.24], [.24,.1], [.3,.16], [.16,.3]]])], 10, 20, false))
                 });
             Calls++;
             return Task.FromResult(new HttpResponseMessage { Content = new StringContent($$$$"""
@@ -189,6 +190,7 @@ public sealed class ReaderTranslationIntegrationTests
             Assert.Null(await service.Cached(b.Id, first, c.Id, default));
             var partial = await service.Cached(a.Id, first, c.Id, default);
             Assert.Equal(0, Assert.Single(partial!).Key);
+            Assert.Equal([.1, .24], Assert.Single(Assert.Single(partial![0].Bubbles).Polygons!)[0]);
             var page = await service.Page(a.Id, first, c.Id, 0, default, () => throw new Exception("Cache hit reported as generation"));
             Assert.Equal("Oi!", Assert.Single(page!.Bubbles).Text);
             var second = await Launch(b);
@@ -321,7 +323,9 @@ public sealed class ReaderTranslationIntegrationTests
             var restored = await service.Attach(a.Id, new("/reader?test=1", "1", 2) { CachedChapterId = saver.Id },
                 ["pt-BR"], default);
             var session = Guid.Parse(restored.ReaderUrl.Split("&translation=")[1].Split('&')[0]);
-            Assert.Equal(2, (await service.Cached(a.Id, session, saver.Id, default))!.Count);
+            var restoredPages = await service.Cached(a.Id, session, saver.Id, default);
+            Assert.Equal(2, restoredPages!.Count);
+            Assert.Equal([.24, .1], Assert.Single(Assert.Single(restoredPages[0].Bubbles).Polygons!)[1]);
             Assert.NotNull(await service.Page(a.Id, session, saver.Id, 0, default));
             var active = Path.Combine(root.CreateSubdirectory("mangadex/data-saver/foo").FullName, "bar.cbz");
             File.Move(archived, active);

@@ -216,7 +216,11 @@ public sealed partial class ReaderTranslations(ExtractionRepository repo, MangaH
             }
             var batch = await translator.Translate(new(chapter, index, 1, visit.Engine, "auto", visit.Mode, visit.Target, page.Hash), ct, reader: true);
             var bubbles = batch.Lines.Where(l => l.SkipReason == null)
-                .Select(l => new ReaderBubble(regions.Single(r => r.Id == l.Id).Bounds, l.Translation)).ToArray();
+                .Select(l =>
+                {
+                    var region = regions.Single(r => r.Id == l.Id);
+                    return new ReaderBubble(region.Bounds, l.Translation, region.Polygons);
+                }).ToArray();
             var translation = new ReaderTranslation(visit.Target, result.Output.Width, result.Output.Height, bubbles, batch.TextFallback);
             await Put("source-page", cacheKey, new CachedPage(translation, saver ? null : page.Hash, saver ? page.Hash : null), ct);
             if (regions.Length > 0)

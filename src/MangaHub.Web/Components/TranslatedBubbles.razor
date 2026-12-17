@@ -1,10 +1,11 @@
 @inject IJSRuntime JS
 @implements IAsyncDisposable
-<div class="translated-layer" @ref="layer">
+<div class="translated-layer" @ref="layer" lang="@Data.Target">
     @foreach (var bubble in Data.Bubbles)
     {
         var b = bubble.Bounds;
-        <button class="sample" style="@Position(b)" @onclick="()=>expanded=bubble.Text" aria-label="@bubble.Text">
+        <button class="sample" style="@Position(b)" data-lines="@(bubble.Polygons == null ? null : System.Text.Json.JsonSerializer.Serialize(bubble.Polygons))"
+                @onclick="()=>expanded=bubble.Text" aria-label="@bubble.Text">
             <span class="translation" dir="auto">@bubble.Text</span>
         </button>
     }
@@ -22,7 +23,7 @@
     protected override async Task OnAfterRenderAsync(bool first)
     {
         if (!first) return;
-        module = await JS.InvokeAsync<IJSObjectReference>("import","./extraction-preview.js?v=4");
+        module = await JS.InvokeAsync<IJSObjectReference>("import","./extraction-preview.js?v=5");
         if (disposed) { await module.DisposeAsync(); return; }
         watcher = await module.InvokeAsync<IJSObjectReference>("watchReader",layer);
         if (disposed) await Stop();

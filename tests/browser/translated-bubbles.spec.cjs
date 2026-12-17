@@ -9,7 +9,7 @@ async function reader(page) {
             <link rel="stylesheet" href="/MangaHub.Web.styles.css">
             <link rel="stylesheet" href="/css/app.css">
             <style>*{box-sizing:border-box;margin:0;padding:0;border:0}</style>
-            <div class="reader-page-frame" style="width:100%;height:600px">
+            <div class="reader-page-frame" style="width:min(100%,400px);height:600px">
                 <img class="reader-page-image" style="width:100%;height:100%">
                 <div class="translated-layer" ${scope}>
                     <button class="sample" ${scope} style="left:5%;top:10%;width:15%;height:8%">
@@ -28,9 +28,11 @@ async function reader(page) {
             <script type="module">
                 import {watchReader} from '/extraction-preview.js';
                 const canvas = document.createElement('canvas');
+                canvas.width = 400;
+                canvas.height = 600;
                 const ctx = canvas.getContext('2d');
                 ctx.fillStyle = '#888';
-                ctx.fillRect(0,0,300,150);
+                ctx.fillRect(0,0,400,600);
                 document.querySelector('img').src = canvas.toDataURL();
                 watchReader(document.querySelector('.translated-layer'));
             </script>`
@@ -58,12 +60,53 @@ test('mobile dialogue fits and taps advance through overlapping artwork bubbles'
     await expect(page.locator('.reader-page-hit-area-previous')).toHaveText('Previous');
 });
 
+test('reader blends colored and textured backgrounds and follows text axes', async ({ page }) => {
+    await page.setViewportSize({ width: 400, height: 760 });
+    await reader(page);
+    await expect(page.locator('.adaptive')).toHaveCount(4);
+    await page.evaluate(() => {
+        const canvas = document.createElement('canvas');
+        canvas.width = 400;
+        canvas.height = 600;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#fee1be';
+        ctx.fillRect(0, 0, 400, 600);
+        const gradient = ctx.createLinearGradient(0, 180, 0, 260);
+        gradient.addColorStop(0, '#182147');
+        gradient.addColorStop(1, '#586674');
+        ctx.fillStyle = gradient;
+        ctx.fillRect(0, 180, 400, 80);
+        for (let i=0; i<400; i+=6) {
+            ctx.fillStyle = ['#212121','#757575','#555555','#eee','#aaa'][i/6%5];
+            ctx.fillRect(i, 300, 6, 120);
+        }
+        const nodes = document.querySelectorAll('.sample');
+        const boxes = [[40,40,200,100],[40,180,200,80],[40,320,200,80],[310,20,40,200]];
+        boxes.forEach(([x,y,w,h],i) => {
+            Object.assign(nodes[i].style, { left:x/4+'%', top:y/6+'%', width:w/4+'%', height:h/6+'%' });
+            nodes[i].firstElementChild.textContent = ['Across the valley','At midnight','The wind rose.','A distant voice'][i];
+        });
+        nodes[0].dataset.lines = JSON.stringify([[[.1,.18],[.575,40/600],[.6,72/600],[.125,140/600]]]);
+        document.querySelector('img').src = canvas.toDataURL();
+    });
+    const text = page.locator('.translation');
+    await expect(text.first()).toHaveCSS('rotate', /-19.*deg/);
+    await expect(text.first()).toHaveCSS('--paper', 'rgba(254,225,190,1)');
+    await expect(text.nth(1)).toHaveCSS('--wash', /linear-gradient\(to bottom/);
+    await expect(text.nth(1)).toHaveCSS('color', 'rgb(255, 255, 255)');
+    await expect(text.nth(2)).toHaveClass(/artwork/);
+    await expect(text.last()).toHaveCSS('rotate', '90deg');
+    await expect(page.locator('.compact')).toHaveCount(0);
+    await page.setViewportSize({ width: 320, height: 760 });
+    await expect(page.locator('.translated-layer')).toHaveCSS('height', '480px');
+});
+
 test.describe('desktop', () => {
     test.use({ isMobile: false, hasTouch: false, viewport: { width: 1280, height: 800 } });
     test('desktop page turns win at both edges while center bubbles remain interactive', async ({ page }) => {
         await reader(page);
-        await expect(page.locator('.compact')).toHaveCount(1);
-        await page.locator('.compact').click({ trial: true });
+        await expect(page.locator('.adaptive')).toHaveCount(4);
+        await page.locator('.sample').nth(1).click({ trial: true });
         for (const index of [0, 2]) {
             const box = await page.locator('.translation').nth(index).boundingBox();
             await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
