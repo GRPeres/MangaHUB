@@ -32,8 +32,9 @@ the source language is not added to account preferences or native release alerts
 Preloading does not open a reader session or advance progress.
 
 A reader session expires after 24 hours;
-reopen from Shelf to renew. Toggle the original in the toolbar. Tap compact
-bubbles to expand. After completing a chapter, readers can rate four dimensions
+reopen from Shelf to renew. Toggle the original in the toolbar. Mobile translations
+fit inline and pass taps through to the page. Desktop readers can expand compact
+bubbles. After completing a chapter, readers can rate four dimensions
 and flag a page. Reviews and session measurements are separate from general analytics.
 
 Operations > Translation beta controls the pause switch, text/hybrid/image mode

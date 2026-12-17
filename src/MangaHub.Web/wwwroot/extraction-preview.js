@@ -20,7 +20,50 @@ function intersect(a, b) {
     return a.x < b.r && a.r > b.x && a.y < b.b && a.b > b.y;
 }
 
-function layout(minimumOnly = false, currentPage = current, image = currentPage?.querySelector("img")) {
+function fitInline(text, maxSize) {
+    const fits = size => {
+        text.style.fontSize = size + "px";
+        return text.scrollHeight <= text.clientHeight && text.scrollWidth <= text.clientWidth;
+    };
+    if (fits(maxSize)) return;
+    let low = 0, high = maxSize * 2;
+    while (high - low > 1) {
+        const mid = Math.floor((low + high) / 2);
+        if (fits(mid / 2)) low = mid;
+        else high = mid;
+    }
+    // Very small boxes can hit a browser's minimum font size. Fit the entire
+    // block instead of clipping it or switching to a tappable ellipsis.
+    if (!fits(Math.max(1, low / 2))) {
+        const scale = Math.min(text.clientWidth / text.scrollWidth, text.clientHeight / text.scrollHeight);
+        if (scale > 0) {
+            text.style.width = text.clientWidth / scale + "px";
+            text.style.height = text.clientHeight / scale + "px";
+            text.style.transformOrigin = "top left";
+            text.style.transform = "scale(" + scale + ")";
+        }
+    }
+}
+
+// Split overlapping OCR boxes along the axis that preserves more of both regions.
+function separate(boxes) {
+    const areas = boxes.map(box => ({...box}));
+    areas.forEach((a, i) => {
+        for (let j = i + 1; j < areas.length; j++) {
+            const b = areas[j];
+            if (!intersect(a, b)) continue;
+            const dx = Math.abs(a.x+a.r-b.x-b.r) / (a.r-a.x+b.r-b.x);
+            const dy = Math.abs(a.y+a.b-b.y-b.b) / (a.b-a.y+b.b-b.y);
+            const [start, end] = dx > dy ? ["x","r"] : ["y","b"];
+            const [first, last] = a[start]+a[end] <= b[start]+b[end] ? [a,b] : [b,a];
+            const middle = (Math.max(first[start], last[start]) + Math.min(first[end], last[end])) / 2;
+            first[end] = last[start] = middle;
+        }
+    });
+    return areas;
+}
+
+function layout(minimumOnly = false, currentPage = current, image = currentPage?.querySelector("img"), inline = false) {
     const current = currentPage;
     if (!image?.naturalWidth || !current.clientWidth) return;
     const bitmap = currentPage.classList.contains("translated-layer") ? samplePage(image) : (pixels ??= samplePage(image));
@@ -33,7 +76,7 @@ function layout(minimumOnly = false, currentPage = current, image = currentPage?
             r: Math.ceil(x + parseFloat(node.style.width)*width/100),
             b: Math.ceil(y + parseFloat(node.style.height)*height/100)};
     });
-    const occupied = boxes.slice();
+    const occupied = inline ? separate(boxes) : boxes.slice();
     boxes.forEach((box, i) => {
         const text = box.node.querySelector(".translation");
         if (!text) {
@@ -41,7 +84,7 @@ function layout(minimumOnly = false, currentPage = current, image = currentPage?
             delete box.node.dataset.reason;
             return;
         }
-        const area = {...box};
+        const area = {...occupied[i]};
         let light = 0, total = 0;
         for (let y=box.y; y<box.b; y+=2)
             for (let x=box.x; x<box.r; x+=2) {
@@ -57,13 +100,14 @@ function layout(minimumOnly = false, currentPage = current, image = currentPage?
         for (let y=box.y; y<box.b; y++)
             clearEdges += blank(box.x,y) + blank(box.r-1,y);
         const textured = clearEdges < .85 * 2 * (box.r-box.x+box.b-box.y);
-        if (textured || occupied.some((other,j)=>j!==i && intersect(box,other))) {
+        if (!inline && (textured || occupied.some((other,j)=>j!==i && intersect(box,other)))) {
             box.node.classList.add("compact");
             box.node.dataset.reason = textured ? "artwork" : "overlap";
             return;
         }
         // Grow only over clear strips; never consume another detected region.
-        const margin = Math.min(48, Math.round(Math.min(box.r-box.x,box.b-box.y)*.65));
+        const margin = textured || (inline && occupied.some((other,j)=>j!==i && intersect(box,boxes[j])))
+            ? 0 : Math.min(48, Math.round(Math.min(box.r-box.x,box.b-box.y)*.65));
         for (let step=0; step<margin; step++) {
             let changed = false;
             for (const edge of ["x","y","r","b"]) {
@@ -89,6 +133,11 @@ function layout(minimumOnly = false, currentPage = current, image = currentPage?
         text.classList.toggle("dark",dark);
         box.node.classList.remove("compact");
         let size = minimumOnly ? 12 : Math.min(24, Math.max(14, Math.round(current.clientWidth / 42)));
+        if (inline) {
+            fitInline(text, size);
+            occupied[i] = area;
+            return;
+        }
         for (;size>=12;size--) {
             text.style.fontSize = size+"px";
             if (text.scrollHeight<=text.clientHeight && text.scrollWidth<=text.clientWidth) break;
@@ -105,16 +154,35 @@ function layout(minimumOnly = false, currentPage = current, image = currentPage?
 
 export function watchReader(layer) {
     if (!layer?.parentElement) return { stop() {} };
+    const mobile = matchMedia("(max-width: 900px), (pointer: coarse)");
     const image = layer.parentElement.querySelector(".reader-page-image,.reader-page-image-vertical");
     const refresh = () => {
-        if (!layer.isConnected || !image?.naturalWidth) return;
-        try { layout(false, layer, image); }
-        catch { layer.querySelectorAll(".sample").forEach(node=>node.classList.add("compact")); }
+        if (!layer.isConnected) return;
+        const samples = layer.querySelectorAll(".sample");
+        for (const node of samples) {
+            node.disabled = mobile.matches;
+            node.classList.remove("compact");
+            delete node.dataset.reason;
+            node.querySelector(".translation").removeAttribute("style");
+        }
+        if (!image?.naturalWidth || !layer.clientWidth || !layer.clientHeight) return;
+        try { layout(false, layer, image, mobile.matches); }
+        catch {
+            for (const node of samples) {
+                if (mobile.matches) fitInline(node.querySelector(".translation"), 14);
+                else node.classList.add("compact");
+            }
+        }
     };
     const resize = new ResizeObserver(refresh);
     resize.observe(layer);
+    mobile.addEventListener("change", refresh);
     image?.addEventListener("load", refresh);
-    return { stop() { resize.disconnect(); image?.removeEventListener("load", refresh); } };
+    return { stop() {
+        resize.disconnect();
+        mobile.removeEventListener("change", refresh);
+        image?.removeEventListener("load", refresh);
+    } };
 }
 
 function schedule() {

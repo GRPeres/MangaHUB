@@ -22,7 +22,7 @@
     protected override async Task OnAfterRenderAsync(bool first)
     {
         if (!first) return;
-        module = await JS.InvokeAsync<IJSObjectReference>("import","./extraction-preview.js?v=2");
+        module = await JS.InvokeAsync<IJSObjectReference>("import","./extraction-preview.js?v=3");
         if (disposed) { await module.DisposeAsync(); return; }
         watcher = await module.InvokeAsync<IJSObjectReference>("watchReader",layer);
         if (disposed) await Stop();
