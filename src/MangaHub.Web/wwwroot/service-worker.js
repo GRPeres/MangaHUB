@@ -1,14 +1,14 @@
-const CACHE_NAME = "mangahub-app-v394";
+const CACHE_NAME = "mangahub-app-v395";
 const APP_SHELL = [
   "/",
   "/index.html",
   "/offline.html",
   "/manifest.webmanifest",
-  "/icons/book.svg",
-  "/icons/book-maskable.svg",
-  "/icon-192.png",
-  "/icon-512.png",
-  "/icon-maskable-512.png",
+  "/icons/book.v2.svg",
+  "/icons/book-maskable.v2.svg",
+  "/icon-192.v2.png",
+  "/icon-512.v2.png",
+  "/icon-maskable-512.v2.png",
   "/css/app.css?v=314",
   "/MangaHub.Web.styles.css?v=322"
 ];
@@ -62,7 +62,7 @@ self.addEventListener("fetch", event => {
 self.addEventListener("push", event => {
   const payload = event.data ? event.data.json() : {};
   event.waitUntil(self.registration.showNotification(payload.title || "MangaHub", {
-    body: payload.body || "A new chapter is available.", icon: "/icons/book.svg", badge: "/icons/book.svg", data: { url: payload.url || "/library" }
+    body: payload.body || "A new chapter is available.", icon: "/icons/book.v2.svg", badge: "/icons/book.v2.svg", data: { url: payload.url || "/library" }
   }));
 });
 

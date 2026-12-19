@@ -6,7 +6,7 @@ const translation = i => ({ target: 'en', width: 512, height: 512, fallback: fal
     bubbles: [{ bounds: [0.2, 0.2, 0.4, 0.2], text: 'Dialogue ' + i }] });
 
 test('translation font switches in place and persists across reloads', async ({ page }) => {
-    const image = await (await page.request.get('/icon-512.png')).body();
+    const image = await (await page.request.get('/icon-512.v2.png')).body();
     await page.route('**/api/read/**', route => route.fulfill({ contentType: 'image/png', body: image }));
     let calls = 0;
     await page.route('**/api/admin/reader-translations/**', route => {
@@ -40,7 +40,7 @@ test('translation font switches in place and persists across reloads', async ({ 
 for (const complete of [true, false]) {
     test('reader bulk cache ' + (complete ? 'fully ready' : 'preloads only missing pages'), async ({ page }) => {
         const requests = [];
-        const image = await (await page.request.get('/icon-512.png')).body();
+        const image = await (await page.request.get('/icon-512.v2.png')).body();
         await page.route('**/api/read/**', route => route.fulfill({ contentType: 'image/png', body: image }));
         await page.route('**/api/admin/reader-translations/**', route => {
             const path = route.request().url().split('/');
@@ -67,7 +67,7 @@ for (const complete of [true, false]) {
 for (const limited of [false, true]) {
     test(limited ? 'daily limit stops preloads until manual retry' : 'interrupted preload recovers on arrival without blocking later pages', async ({ page }) => {
         const requests = [];
-        const image = await (await page.request.get('/icon-512.png')).body();
+        const image = await (await page.request.get('/icon-512.v2.png')).body();
         await page.route('**/api/read/**', route => route.fulfill({ contentType: 'image/png', body: image }));
         await page.route('**/api/admin/reader-translations/**', route => {
             const path = route.request().url().split(chapter + '/').pop();

@@ -7,7 +7,7 @@ const mime = { '.html': 'text/html', '.json': 'application/json', '.js': 'text/j
     '.css': 'text/css', '.wasm': 'application/wasm', '.png': 'image/png', '.svg': 'image/svg+xml' };
 const rows = Array.from({ length: 5 }, (_, i) => ({
     source: 'mangadex', sourceId: 'demo-' + i, title: 'MangaDex result ' + (i + 1),
-    authors: 'Sample creator', coverUrl: '/icon-512.png', category: 'Action',
+    authors: 'Sample creator', coverUrl: '/icon-512.v2.png', category: 'Action',
     description: 'A sample adventure long enough to exercise mobile scrolling.',
     mediaType: 'manga', publishingStatus: 'ongoing', chapterCount: 50,
     firstPublishYear: 2023, openLibraryKey: '', myAnimeListId: '', mangaDexId: 'demo-' + i, mangaUpdatesId: '',
