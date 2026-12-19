@@ -60,10 +60,10 @@ test('mobile dialogue fits and taps advance through overlapping artwork bubbles'
     await expect(page.locator('.reader-page-hit-area-previous')).toHaveText('Previous');
 });
 
-test('reader blends colored and textured backgrounds and follows text axes', async ({ page }) => {
+test('reader uses opaque black and white backgrounds and follows text axes', async ({ page }) => {
     await page.setViewportSize({ width: 400, height: 760 });
     await reader(page);
-    await expect(page.locator('.adaptive')).toHaveCount(4);
+    await expect(page.locator('.translation').first()).toHaveAttribute('style', /font-size/);
     await page.evaluate(() => {
         const canvas = document.createElement('canvas');
         canvas.width = 400;
@@ -91,23 +91,23 @@ test('reader blends colored and textured backgrounds and follows text axes', asy
     });
     const text = page.locator('.translation');
     await expect(text.first()).toHaveCSS('rotate', /-19.*deg/);
-    await expect(text.first()).toHaveCSS('--paper', 'rgba(254,225,190,1)');
-    await expect(text.nth(1)).toHaveCSS('--wash', /data:image\/png/);
+    await expect(text.first()).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+    await expect(text.first()).toHaveCSS('color', 'rgb(0, 0, 0)');
+    await expect(text.nth(1)).toHaveCSS('background-color', 'rgb(0, 0, 0)');
     await expect(text.nth(1)).toHaveCSS('color', 'rgb(255, 255, 255)');
-    await expect(text.nth(2)).toHaveClass(/artwork/);
-    const blur = () => text.nth(2).evaluate(el => parseFloat(el.style.getPropertyValue('--paper-blur')));
-    const largeBlur = await blur();
-    expect(largeBlur).toBeGreaterThan(0);
+    await expect(text.nth(2)).toHaveCSS('background-color', 'rgb(0, 0, 0)');
+    expect(await text.evaluateAll(nodes => nodes.every(node =>
+        getComputedStyle(node, '::before').content === 'none' &&
+        getComputedStyle(node).backgroundImage === 'none'))).toBe(true);
     await expect(text.last()).toHaveCSS('rotate', '90deg');
     await expect(page.locator('.compact')).toHaveCount(0);
     await page.setViewportSize({ width: 320, height: 760 });
     await expect(page.locator('.translated-layer')).toHaveCSS('height', '480px');
-    await expect.poll(blur).toBeLessThan(largeBlur);
 });
 
-test('matching keeps the interior color even when the border is uniform', async ({ page }) => {
+test('ink and tinted paper never bleed through the translated box', async ({ page }) => {
     await reader(page);
-    await expect(page.locator('.adaptive')).toHaveCount(4);
+    await expect(page.locator('.translation').first()).toHaveAttribute('style', /font-size/);
     await page.evaluate(() => {
         const canvas = document.createElement('canvas');
         canvas.width = 400;
@@ -122,16 +122,15 @@ test('matching keeps the interior color even when the border is uniform', async 
         document.querySelector('img').src = canvas.toDataURL();
     });
     const center = page.locator('.translation').nth(1);
-    await expect(center).toHaveCSS('--paper', 'rgba(88,88,187,1)');
-    await expect(center).toHaveCSS('--wash', /data:image\/png/);
-    await expect(page.locator('.translation').first()).toHaveCSS('--wash', 'rgba(136,136,136,1)');
+    await expect(center).toHaveCSS('background-color', 'rgb(0, 0, 0)');
+    await expect(page.locator('.translation').first()).toHaveCSS('background-color', 'rgb(255, 255, 255)');
 });
 
 test.describe('desktop', () => {
     test.use({ isMobile: false, hasTouch: false, viewport: { width: 1280, height: 800 } });
     test('desktop page turns win at both edges while center bubbles remain interactive', async ({ page }) => {
         await reader(page);
-        await expect(page.locator('.adaptive')).toHaveCount(4);
+        await expect(page.locator('.translation').first()).toHaveAttribute('style', /font-size/);
         await page.locator('.sample').nth(1).click({ trial: true });
         for (const index of [0, 2]) {
             const box = await page.locator('.translation').nth(index).boundingBox();

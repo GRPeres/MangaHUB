@@ -16,31 +16,8 @@
 .translated-layer {position:absolute;inset:0;z-index:3;pointer-events:none}
 .sample {position:absolute;pointer-events:auto;background:transparent;cursor:zoom-in}
 .translation {position:absolute;inset:0;display:grid;align-content:center;font:600 14px/1.08 "Segoe UI",sans-serif;letter-spacing:0;padding:1px;text-align:center;text-wrap:balance;overflow:hidden;background:white;color:black;border-radius:4px}
-.translation.dark {background:#101010;color:white}
-.translation.adaptive {
-    background: transparent;
-    isolation: isolate;
-    color: var(--ink);
-    overflow-wrap: anywhere;
-    text-shadow: 0 0 2px var(--paper);
-}
-.translation.adaptive::before {
-    content: "";
-    position: absolute;
-    inset: 0;
-    z-index: -1;
-    background: var(--wash);
-}
-.translation.artwork::before {
-    backdrop-filter: blur(var(--paper-blur));
-    opacity: .84;
-    mask-image: linear-gradient(to right,transparent,#000 7%,#000 93%,transparent),
-                linear-gradient(to bottom,transparent,#000 12%,#000 88%,transparent);
-    mask-composite: intersect;
-}
-.translation.artwork {
-    text-shadow: 0 0 1px var(--paper), 0 0 3px var(--paper), 0 0 5px var(--paper);
-}
+.translation {overflow-wrap:anywhere}
+.translation.dark {background:black;color:white}
 .translation.upright {
     writing-mode: vertical-rl;
     text-orientation: mixed;
