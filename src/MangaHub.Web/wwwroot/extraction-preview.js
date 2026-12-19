@@ -1,4 +1,6 @@
 import { paper } from "./translation-paper.js?v=1";
+import { traceBubble, fitBubble } from "./bubble-shape.js?v=1";
+const wrapped = new WeakMap();
 export { comparePaper } from "./translation-paper.js?v=1";
 
 let current, observer, frame, pixels;
@@ -212,6 +214,22 @@ function layout(minimumOnly = false, currentPage = current, image = currentPage?
             text.style.removeProperty("overflow-wrap");
         }
         const mode = current.dataset.background;
+        if (reader && !rotation && !overlap && total && Math.max(light,total-light)>=total*.6) {
+            const shape=traceBubble(bitmap,box,occupied.filter((_,j)=>j!==i),dark);
+            if (shape) {
+                const previous=text.style.cssText, original=text.textContent;
+                const a=shape.bounds;
+                text.style.inset=[(a.y-box.y)*sy,(box.r-a.r)*sx,(box.b-a.b)*sy,(a.x-box.x)*sx]
+                    .map(n=>n+"px").join(" ");
+                if (fitBubble(text,shape,sx,sy,size)) {
+                    wrapped.set(text,{original,formatted:text.textContent});
+                    text.dataset.paper="solid";
+                    occupied[i]=a;
+                    return;
+                }
+                text.style.cssText=previous;
+            }
+        }
         if (reader && (mode === "advanced" || mode === "adaptive")) {
             try {
                 const result = paper(image,{...area,width,height},rotation,JSON.parse(box.node.dataset.lines || "[]"),mode==="advanced");
@@ -261,6 +279,10 @@ export function watchReader(layer) {
             node.classList.remove("compact");
             delete node.dataset.reason;
             const text = node.querySelector(".translation");
+            const saved=wrapped.get(text);
+            if (saved && text.textContent===saved.formatted) text.firstChild.data=saved.original;
+            wrapped.delete(text);
+            delete text.dataset.paper;
             text.removeAttribute("style");
             text.classList.remove("upright", "dark");
         }

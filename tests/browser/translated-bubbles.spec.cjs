@@ -40,6 +40,43 @@ async function reader(page) {
     await page.goto('/reader-test');
 }
 
+for (const dark of [false,true]) {
+    test('fits dialogue inside a closed '+(dark?'black':'white')+' bubble',async ({page})=>{
+        await reader(page);
+        await page.evaluate(dark=>{
+            const canvas=document.createElement('canvas');
+            canvas.width=400; canvas.height=600;
+            const c=canvas.getContext('2d');
+            c.fillStyle='#888'; c.fillRect(0,0,400,600);
+            c.fillStyle=dark?'black':'white';
+            c.beginPath(); c.ellipse(110,120,88,68,0,0,2*Math.PI); c.fill();
+            c.fillStyle=dark?'white':'black';
+            c.fillRect(63,100,7,8);
+            c.fillText('HELLO WORLD',76,120);
+            const sample=document.querySelector('.sample');
+            Object.assign(sample.style,{left:'17%',top:'15%',width:'21%',height:'10%'});
+            sample.firstElementChild.textContent='I really wanted to see you again today!';
+            document.querySelector('img').src=canvas.toDataURL();
+        },dark);
+        const span=page.locator('.translation').first();
+        await expect(span).toHaveCSS('clip-path',/^polygon/);
+        await expect(span).toHaveCSS('font-size','14px');
+        await expect(span).toHaveCSS('background-color',dark?'rgb(0, 0, 0)':'rgb(255, 255, 255)');
+        expect((await span.boundingBox()).width).toBeGreaterThan(160);
+        expect((await span.textContent()).split('\n').length).toBeGreaterThan(1);
+        await page.setViewportSize({width:320,height:760});
+        await expect.poll(async ()=>(await span.boundingBox()).width).toBeLessThan(150);
+        await expect(span).toHaveText('I really wanted to see you again today!');
+        await expect(span).toHaveCSS('clip-path',/^polygon/);
+        await page.locator('.sample').nth(1).evaluate(node=>{
+            Object.assign(node.style,{left:'40%',top:'18%',width:'6%',height:'4%'});
+        });
+        await page.setViewportSize({width:400,height:760});
+        await expect(span).toHaveCSS('clip-path','none');
+        await expect(span).toHaveText('I really wanted to see you again today!');
+    });
+}
+
 test('mobile dialogue fits and taps advance through overlapping artwork bubbles', async ({ page }) => {
     await reader(page);
     const text = page.locator('.sample:nth-child(n+3) .translation');
