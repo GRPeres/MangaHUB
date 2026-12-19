@@ -20,7 +20,8 @@ public record LabPage(Guid ChapterId, int PageIndex, string Hash);
 public record LabRegion(int Id, double[] Bounds, string Text, int ReadingOrder, string Type,
     double? Confidence = null, double[][][]? Polygons = null);
 public record LabReference(LabPage Page, LabRegion[] Regions, string Direction = "auto");
-public record LabOutput(int Width, int Height, LabRegion[] Regions, int ElapsedMs, int? PeakMiB, bool Cold);
+public record LabOutput(int Width, int Height, LabRegion[] Regions, int ElapsedMs, int? PeakMiB, bool Cold,
+    string? DetectorVersion = null);
 public record LabResult(LabPage Page, string Language, string Quality, string Engine, string EngineVersion, LabOutput Output, string Direction = "auto");
 public record LabPreview(LabPage Page, string Image, LabResult[] Results, LabReference? Reference);
 public record LabScore(string Language, string Quality, string Engine, int Pages, double? Recall,

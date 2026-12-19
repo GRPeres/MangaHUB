@@ -43,7 +43,7 @@ public sealed class ReaderTranslationIntegrationTests
                 {
                     Content = JsonContent.Create(new LabOutput(100, 100,
                     [new(1, [.1, .1, .2, .2], "Hello", 1, "dialogue", .99,
-                        [[[.1,.24], [.24,.1], [.3,.16], [.16,.3]]])], 10, 20, false))
+                        [[[.1,.24], [.24,.1], [.3,.16], [.16,.3]]])], 10, 20, false, ExtractionRepository.Version))
                 });
             Calls++;
             return Task.FromResult(new HttpResponseMessage { Content = new StringContent($$$$"""
@@ -106,6 +106,7 @@ public sealed class ReaderTranslationIntegrationTests
                 Series = new MangaSeries { Title = "Test", Source = "mangadex-cache", ExternalId = "foo" },
                 ChapterNumber = "1",
                 SourceId = "bar",
+                FileHash = "original",
                 PageCount = 2,
                 Language = "en"
             };
@@ -238,6 +239,16 @@ public sealed class ReaderTranslationIntegrationTests
             Assert.Contains("auto-translation", alert.Body);
             Assert.Equal(2, (await service.Cached(a.Id, first, c.Id, default))!.Count);
             Assert.Equal(2, local.Calls);
+            await service.Put("policy", "current", new TranslationPolicy(true, 3, "hybrid"), default);
+            await db.Database.ExecuteSqlRawAsync("""
+                UPDATE extraction_lab SET data=(data::jsonb - 'DetectorVersion')::text
+                WHERE kind='beta-source-page'
+                """);
+            Assert.True(await service.WarmPage(update, 0, default));
+            Assert.False(await service.WarmPage(update, 1, default));
+            Assert.False(await service.WarmPage(update, 0, default));
+            Assert.Equal(2, local.Calls);
+            await service.Put("policy", "current", new TranslationPolicy(true, 2, "hybrid"), default);
             var ready = await service.ReadyChapters(a.Id, default);
             Assert.Equal(1m, ready[manga.Id]);
             Assert.Empty(await service.ReadyChapters(b.Id, default));
@@ -340,6 +351,47 @@ public sealed class ReaderTranslationIntegrationTests
             Assert.Empty(await service.ReadyChapters(a.Id, default));
             Assert.Equal(1, (await coverage.RunAsync(default)).OpenedOrUpdatedIssues);
             Assert.Equal(2, local.Calls);
+            // Restore a legacy page with the same dialogue at different coordinates.
+            var pageKey = $"foo/bar/2/{version}/0/";
+            var saved = await repo.Read(saver.Id, 0, default, reader: true);
+            var originalBubble = Assert.Single(restoredPages[0].Bubbles);
+            var legacy = new LabResult(saved.Page, "en", "", "small", "ocr-4",
+                new(100,100,[new(1,originalBubble.Bounds,"Hello",1,"dialogue")],1,1,false));
+            await repo.Put("result", ExtractionRepository.Key(saved.Page) + "ocr-4/auto/small", legacy, default);
+            var newer = legacy with { EngineVersion = ExtractionRepository.Version, Output = legacy.Output with {
+                DetectorVersion = ExtractionRepository.Version,
+                Regions = [legacy.Output.Regions[0] with { Bounds = [.2,.2,.2,.2] }] } };
+            await repo.Put("result", ExtractionRepository.ResultKey(saved.Page) + "auto/small", newer, default);
+            var refresh = TranslationTask.Refresh(a.Id, saver.Id, session, [1,0], 0);
+            Assert.False(await service.WarmPage(refresh, 0, default)); // budget exhausted
+            await service.Put("policy", "current", new TranslationPolicy(true, 5, "hybrid"), default);
+            Assert.True(await service.WarmPage(refresh, 0, default));
+            var moved = Assert.Single((await service.Cached(a.Id,session,saver.Id,default))![0].Bubbles);
+            Assert.Equal(.2, moved.Bounds[0]);
+            Assert.Equal(originalBubble.Text, moved.Text);
+            Assert.Equal(2, local.Calls);
+
+            // Changed dialogue needs one replacement. An invalid response must keep the old page.
+            await service.Put("source-page", pageKey, new { Page = restoredPages[0], Saver = saved.Page.Hash }, default);
+            await repo.Put("result", ExtractionRepository.ResultKey(saved.Page) + "auto/small", newer with {
+                Output = newer.Output with { Regions = [newer.Output.Regions[0] with { Text = "Good morning" }] } }, default);
+            local.PageIndex = 1;
+            await Assert.ThrowsAsync<ArgumentException>(() => service.WarmPage(refresh, 0, default));
+            Assert.Equal(4, local.Calls); // hybrid image attempt and text-only fallback
+            Assert.Equal(.1, Assert.Single((await service.Cached(a.Id,session,saver.Id,default))![0].Bubbles).Bounds[0]);
+            local.PageIndex = 0;
+            Assert.True(await service.WarmPage(refresh, 0, default));
+            Assert.Equal(5, local.Calls);
+            Assert.True(await service.WarmPage(refresh, 0, default));
+            Assert.Equal(5, local.Calls);
+            Assert.Equal(.2, Assert.Single((await service.Cached(a.Id,session,saver.Id,default))![0].Bubbles).Bounds[0]);
+            await service.Put("source-page", pageKey, new { Page = restoredPages[0], Saver = saved.Page.Hash }, default);
+            await repo.Put("result", ExtractionRepository.ResultKey(saved.Page) + "auto/small",
+                newer with { Output = newer.Output with { Regions = [] } }, default);
+            Assert.True(await service.WarmPage(refresh, 0, default));
+            Assert.Equal(.1, Assert.Single((await service.Cached(a.Id,session,saver.Id,default))![0].Bubbles).Bounds[0]);
+            Assert.Empty(await repo.OutdatedPages($"foo/bar/2/{version}/", 2, default));
+            Assert.Equal(5, local.Calls);
             await service.Put("policy", "current", new TranslationPolicy(false, 50, "text"), default);
             Assert.Null(await service.Page(a.Id, first, c.Id, 0, default));
         }

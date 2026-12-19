@@ -270,7 +270,8 @@
             {
                 try
                 {
-                    var cached = await TranslationApi.GetAsync<Dictionary<int,MangaHub.Core.Dto.ReaderTranslation>>($"{root}/cached", ct);
+                    var cached = await TranslationApi.GetAsync<Dictionary<int,MangaHub.Core.Dto.ReaderTranslation>>(
+                        page > 0 ? $"{root}/cached?start={page}" : $"{root}/cached", ct);
                     if (ct.IsCancellationRequested) return;
                     if (cached != null)
                         foreach (var (index, data) in cached) translations[index] = data;

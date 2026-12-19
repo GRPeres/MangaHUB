@@ -10,13 +10,21 @@ public sealed record TranslationTask(Guid User, Guid Entry, Guid Chapter, Transl
 {
     internal (string Version, string FileHash, int Pages)? StartedWith { get; set; }
     internal (string Number, string Target)? Published { get; set; }
+    internal Guid? Session { get; init; }
+    internal int[]? UpgradePages { get; set; }
+    public static TranslationTask Refresh(Guid user, Guid chapter, Guid session, IEnumerable<int> stale, int start) =>
+        new(user, Guid.Empty, chapter, TranslationPriority.Reading)
+        {
+            Session = session,
+            UpgradePages = stale.OrderBy(i => i < start).ThenBy(i => i).ToArray()
+        };
 }
 
 // Deduplicate repeated sweeps. Requeue after each page so a reader can jump ahead of Planned.
 public sealed class TranslationPrefetchQueue(IServiceScopeFactory scopes, ILogger<TranslationPrefetchQueue> log) : BackgroundService
 {
     private readonly PriorityQueue<(TranslationTask Job, int Index), (TranslationPriority, long)> queue = new();
-    private readonly HashSet<(Guid, Guid)> pending = [];
+    private readonly HashSet<(Guid, Guid, bool)> pending = [];
     private readonly SemaphoreSlim signal = new(0);
     private long sequence;
 
@@ -24,7 +32,7 @@ public sealed class TranslationPrefetchQueue(IServiceScopeFactory scopes, ILogge
     {
         lock (queue)
         {
-            if (pending.Count >= 128 || !pending.Add((job.User, job.Chapter))) return false;
+            if (pending.Count >= 128 || !pending.Add((job.User, job.Chapter, job.Session != null))) return false;
             Schedule(job, 0, sequence++);
             return true;
         }
@@ -74,7 +82,7 @@ public sealed class TranslationPrefetchQueue(IServiceScopeFactory scopes, ILogge
             lock (queue)
             {
                 if (again) Schedule(work.job, work.index + 1, priority.Order);
-                else pending.Remove((work.job.User, work.job.Chapter));
+                else pending.Remove((work.job.User, work.job.Chapter, work.job.Session != null));
             }
         }
     }
@@ -106,6 +114,16 @@ public sealed partial class ReaderTranslations
     {
         job.Published = null;
         if (!await CanWarm(ct)) return false;
+        // An explicit reader visit can refresh an already-read chapter, but never
+        // publish a new release or create missing pages on behalf of that visit.
+        if (job.Session is Guid session)
+        {
+            if (job.UpgradePages is not { } pages || index < 0 || index >= pages.Length) return false;
+            var active = await ActiveVisit(job.User, session, job.Chapter, ct);
+            if (active == null || pages[index] < 0 || pages[index] >= active.Pages) return false;
+            if (await ProcessPage(job.User, active, pages[index], true, ct, upgradeOnly: true) == null) return false;
+            return index + 1 < pages.Length;
+        }
         var settings = await Settings(job.User, ct);
         if (!settings.Available || !settings.Enabled) return false;
         var row = await (from s in db.UserMangaEntries
@@ -126,8 +144,19 @@ public sealed partial class ReaderTranslations
         var key = $"{job.User}/{job.Entry}/" + SourceKey(row.ExternalId, row.SourceId, row.PageCount) + visit.Version;
         var ready = new Ready(job.Entry, row.SourceId, row.ExternalId, visit.Number, visit.Source, visit.Target,
             visit.Version, row.PageCount, row.ImageQuality, row.FileHash);
-        if (index == 0 && row.FileHash.Length > 0 && await One<Ready>("source-ready", key, ct) == ready
-            && (await CompleteVersions([ready], ct)).Count != 0) return false;
+        if (index == 0)
+        {
+            job.UpgradePages = null;
+            if (row.FileHash.Length > 0 && await One<Ready>("source-ready", key, ct) == ready
+                && (await CompleteVersions([ready], ct)).Count != 0)
+                job.UpgradePages = await repo.OutdatedPages(PagePrefix(ready), ready.Pages, ct);
+        }
+        if (job.UpgradePages is { } outdated)
+        {
+            if (index >= outdated.Length) return false;
+            if (await ProcessPage(job.User, visit, outdated[index], true, ct, upgradeOnly: true) == null) return false;
+            return index + 1 < outdated.Length;
+        }
         if (await ProcessPage(job.User, visit, index, true, ct) == null) return false;
         if (index + 1 < visit.Pages) return true;
         await Put("source-ready", key, ready, ct);

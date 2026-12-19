@@ -137,6 +137,15 @@ public sealed class ExtractionRepository(MangaHubDbContext db, IConfiguration co
 
     internal record StoredPage(int Index, string Data);
 
+    public async Task<int[]> OutdatedPages(string prefix, int pages, CancellationToken ct) =>
+        (await db.Database.SqlQuery<int>($"""
+            SELECT p.idx AS "Value" FROM generate_series(0, {pages} - 1) AS p(idx)
+            JOIN extraction_lab e ON e.kind='beta-source-page' AND e.key = {prefix} || p.idx || '/'
+            WHERE e.data::json->>'DetectorVersion' IS DISTINCT FROM {Version}
+              AND e.data::json->>'RejectedVersion' IS DISTINCT FROM {Version}
+            ORDER BY p.idx
+            """).ToListAsync(ct)).ToArray();
+
     internal async Task<(Source Source, List<StoredPage> Pages, Dictionary<int, string> Hashes)?> CachedPages(
         Guid chapter, string version, CancellationToken ct)
     {

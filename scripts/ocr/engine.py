@@ -301,4 +301,4 @@ class Engine:
                     if label or effect:
                         item['type'] = label or 'effect'
                     regions.append(item)
-        return dict(width=w, height=h, regions=regions)
+        return dict(width=w, height=h, regions=regions, detectorVersion='ocr-5')

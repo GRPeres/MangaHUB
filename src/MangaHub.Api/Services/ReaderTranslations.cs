@@ -7,7 +7,7 @@ using Microsoft.EntityFrameworkCore;
 namespace MangaHub.Api.Services;
 
 public sealed partial class ReaderTranslations(ExtractionRepository repo, MangaHubDbContext db, LabTranslator translator,
-    ExtractionWorker ocr, IConfiguration config)
+    ExtractionWorker ocr, IConfiguration config, TranslationPrefetchQueue? prefetch = null)
 {
     private static readonly SemaphoreSlim PageSlot = new(1);
     private static int waitingReaders;
@@ -51,7 +51,11 @@ public sealed partial class ReaderTranslations(ExtractionRepository repo, MangaH
 
     private string Version(string source, string target, string engine, string mode) =>
         $"{source} > {target} / {Model} / {engine} {ExtractionRepository.TranslationCacheVersion} / {Prompt} / {mode}";
-    private sealed record CachedPage(ReaderTranslation Page, string? Original = null, string? Saver = null);
+    private sealed record CachedPage(ReaderTranslation Page, string? Original = null, string? Saver = null,
+        string? DetectorVersion = null, string? DialogueHash = null, string? RejectedVersion = null)
+    {
+        internal bool NeedsUpgrade => DetectorVersion != ExtractionRepository.Version && RejectedVersion != ExtractionRepository.Version;
+    }
     private static string SourceKey(string manga, string chapter, int pages) =>
         $"{manga.ToLowerInvariant()}/{chapter.ToLowerInvariant()}/{pages}/";
     private static string VisitKey(Guid user, Guid session) => $"{user}/{session}";
@@ -106,7 +110,7 @@ public sealed partial class ReaderTranslations(ExtractionRepository repo, MangaH
         return visit;
     }
 
-    public async Task<Dictionary<int, ReaderTranslation>?> Cached(Guid user, Guid session, Guid chapter, CancellationToken ct)
+    public async Task<Dictionary<int, ReaderTranslation>?> Cached(Guid user, Guid session, Guid chapter, CancellationToken ct, int start = 0)
     {
         var visit = await ActiveVisit(user, session, chapter, ct);
         if (visit == null) return null;
@@ -117,6 +121,7 @@ public sealed partial class ReaderTranslations(ExtractionRepository repo, MangaH
         if (snapshot is not { } cache || cache.Source.Pages != visit.Pages
             || !cache.Source.Language.Equals(visit.Source, StringComparison.OrdinalIgnoreCase)) return null;
         var pages = new Dictionary<int, ReaderTranslation>();
+        var stale = new List<int>();
         var saver = cache.Source.Quality == "data-saver";
         var invalid = false;
         foreach (var row in cache.Pages)
@@ -131,9 +136,12 @@ public sealed partial class ReaderTranslations(ExtractionRepository repo, MangaH
                 if (!await repo.BindQuality(key, row.Data, saver, hash, ct)) continue;
             }
             pages[row.Index] = cached.Page;
+            if (cached.NeedsUpgrade) stale.Add(row.Index);
         }
         if (invalid) await repo.DeleteSourceReady(cache.Source.Series, cache.Source.SourceId, visit.Version, ct);
         if (pages.Count > 0) await repo.RecordHits(visit.Key, visit.Version, pages.Keys.ToArray(), ct);
+        if (stale.Count > 0)
+            prefetch?.Enqueue(TranslationTask.Refresh(user, chapter, session, stale, start));
         return pages;
     }
 
@@ -162,8 +170,46 @@ public sealed partial class ReaderTranslations(ExtractionRepository repo, MangaH
         finally { if (!background) Interlocked.Decrement(ref waitingReaders); }
     }
 
+    private static string DialogueHash(LabRegion[] regions) => Convert.ToHexString(
+        System.Security.Cryptography.SHA256.HashData(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(
+            regions.Select(r => new { r.Type, Text = string.Join(" ", r.Text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)) }))));
+
+    private static ReaderBubble Bubble(LabRegion region, string text) =>
+        new(region.Bounds, text, region.Polygons, region.Text.Count(char.IsUpper) >= 4 && !region.Text.Any(char.IsLower));
+
+    private async Task<ReaderTranslation?> Reposition(CachedPage cached, LabResult result, LabRegion[] regions,
+        string dialogueHash, CancellationToken ct)
+    {
+        var bubbles = cached.Page.Bubbles;
+        if (regions.Length != bubbles.Length) return null;
+        if (cached.DialogueHash != null)
+        {
+            if (cached.DialogueHash != dialogueHash) return null;
+        }
+        else if (regions.Length > 0)
+        {
+            // Legacy model responses were not necessarily returned in reading order.
+            var key = ExtractionRepository.Key(result.Page) + (cached.DetectorVersion ?? "ocr-4") + "/auto/" + result.Engine;
+            var previous = (await repo.List<LabResult>("result", key, ct)).FirstOrDefault();
+            if (previous == null) return null;
+            var old = LabTranslator.TranslationRegions(previous.Output.Regions);
+            if (DialogueHash(old) != dialogueHash) return null;
+            var remaining = bubbles.ToList();
+            bubbles = new ReaderBubble[old.Length];
+            for (int i = 0; i < old.Length; i++)
+            {
+                var matches = remaining.Where(b => b.Bounds.SequenceEqual(old[i].Bounds)).ToArray();
+                if (matches.Length != 1) return null;
+                bubbles[i] = matches[0];
+                remaining.Remove(matches[0]);
+            }
+        }
+        return cached.Page with { Width = result.Output.Width, Height = result.Output.Height,
+            Bubbles = regions.Select((r,i) => Bubble(r,bubbles[i].Text)).ToArray() };
+    }
+
     private async Task<ReaderTranslation?> ProcessPage(Guid user, Visit visit, int index, bool background, CancellationToken ct,
-        Func<Task>? generating = null)
+        Func<Task>? generating = null, bool upgradeOnly = false)
     {
         var chapter = visit.Chapter;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -181,7 +227,10 @@ public sealed partial class ReaderTranslations(ExtractionRepository repo, MangaH
             var saver = identity.Quality == "data-saver";
             var cached = await One<CachedPage>("source-page", cacheKey, ct);
             var hash = saver ? cached?.Saver : cached?.Original;
-            if (cached != null && (hash == null || hash == page.Hash))
+            var valid = cached != null && (hash == null || hash == page.Hash);
+            if (upgradeOnly && !valid) return null;
+            var upgrade = background && valid && cached!.NeedsUpgrade;
+            if (cached != null && valid && !upgrade)
             {
                 // The first read of another encoding binds its own hash to the shared bubbles.
                 if (hash == null)
@@ -189,13 +238,15 @@ public sealed partial class ReaderTranslations(ExtractionRepository repo, MangaH
                 if (!background) await Put("hit", visit.Key + "/" + index, visit.Version, ct);
                 return cached.Page;
             }
-            if (cached != null)
+            if (cached != null && !valid)
                 await repo.DeleteSourceReady(identity.Series, identity.SourceId, visit.Version, ct);
             var resultKey = ExtractionRepository.ResultKey(page) + "auto/" + visit.Engine;
             var result = (await repo.List<LabResult>("result", resultKey, ct)).FirstOrDefault();
-            if (result == null)
+            if (result == null || (upgrade && result.Output.DetectorVersion != ExtractionRepository.Version))
             {
                 var output = await ocr.Infer(image.Bytes, visit.Source, "auto", visit.Engine, ct);
+                if (upgrade && output.DetectorVersion != ExtractionRepository.Version)
+                    return upgradeOnly ? null : cached!.Page;
                 result = new(page, visit.Source, "", visit.Engine, ExtractionRepository.Version, output);
                 await repo.Put("result", resultKey, result, ct);
             }
@@ -205,6 +256,27 @@ public sealed partial class ReaderTranslations(ExtractionRepository repo, MangaH
                 || policy.Mode != visit.Mode || (background && LanguagePreferences.Contains(
                     LanguagePreferences.Parse(current.PreferredLanguages), visit.Source))) return null;
             var regions = LabTranslator.TranslationRegions(result.Output.Regions);
+            var dialogueHash = DialogueHash(regions);
+            async Task<ReaderTranslation> KeepPrevious(CachedPage previous)
+            {
+                // Don't repeatedly spend the daily quota on a known regression.
+                await Put("source-page", cacheKey, previous with { RejectedVersion = ExtractionRepository.Version }, ct);
+                return previous.Page;
+            }
+            async Task<ReaderTranslation> Store(ReaderTranslation value)
+            {
+                var previous = valid ? cached : null;
+                var replacement = new CachedPage(value, saver ? previous?.Original : page.Hash,
+                    saver ? page.Hash : previous?.Saver, result.Output.DetectorVersion, dialogueHash);
+                await Put("source-page", cacheKey, replacement, ct);
+                return value;
+            }
+            if (upgrade)
+            {
+                if (regions.Length < cached!.Page.Bubbles.Length) return await KeepPrevious(cached);
+                var moved = await Reposition(cached, result, regions, dialogueHash, ct);
+                if (moved != null) return await Store(moved);
+            }
             var today = Day + "/";
             var measureKey = today + Guid.NewGuid();
             if (regions.Length > 0)
@@ -216,19 +288,15 @@ public sealed partial class ReaderTranslations(ExtractionRepository repo, MangaH
                 await Put("usage", measureKey, new Measurement(visit.Version, "failed", -1, 0, false), ct);
             }
             var batch = await translator.Translate(new(chapter, index, 1, visit.Engine, "auto", visit.Mode, visit.Target, page.Hash), ct, reader: true);
-            var bubbles = batch.Lines.Where(l => l.SkipReason == null)
-                .Select(l =>
-                {
-                    var region = regions.Single(r => r.Id == l.Id);
-                    var caps = region.Text.Count(char.IsUpper) >= 4 && !region.Text.Any(char.IsLower);
-                    return new ReaderBubble(region.Bounds, l.Translation, region.Polygons, caps);
-                }).ToArray();
+            var lines = batch.Lines.ToDictionary(l => l.Id);
+            var bubbles = regions.Where(r => lines[r.Id].SkipReason == null)
+                .Select(r => Bubble(r, lines[r.Id].Translation)).ToArray();
             var translation = new ReaderTranslation(visit.Target, result.Output.Width, result.Output.Height, bubbles, batch.TextFallback);
-            await Put("source-page", cacheKey, new CachedPage(translation, saver ? null : page.Hash, saver ? page.Hash : null), ct);
             if (regions.Length > 0)
                 await Put("usage", measureKey, new Measurement(visit.Version, "ok", batch.InputTokens + batch.OutputTokens ?? -1,
                     batch.ElapsedMs, batch.TextFallback), ct);
-            return translation;
+            if (upgrade && bubbles.Length < cached!.Page.Bubbles.Length) return await KeepPrevious(cached);
+            return await Store(translation);
         }
         finally { PageSlot.Release(); }
     }
