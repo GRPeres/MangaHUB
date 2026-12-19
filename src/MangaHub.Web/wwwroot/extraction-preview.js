@@ -1,3 +1,6 @@
+import { paper } from "./translation-paper.js?v=1";
+export { comparePaper } from "./translation-paper.js?v=1";
+
 let current, observer, frame, pixels;
 
 // Estimate the available blank space without changing the source image.
@@ -195,6 +198,17 @@ function layout(minimumOnly = false, currentPage = current, image = currentPage?
         text.style.inset = [(area.y-box.y)*sy,(box.r-area.r)*sx,(box.b-area.b)*sy,(area.x-box.x)*sx]
             .map(n=>n+"px").join(" ");
         text.classList.toggle("dark",dark);
+        const mode = current.dataset.background;
+        if (reader && (mode === "advanced" || mode === "adaptive")) {
+            try {
+                const result = paper(image,{...area,width,height},rotation,JSON.parse(box.node.dataset.lines || "[]"),mode==="advanced");
+                text.dataset.paper = result.kind;
+                text.style.background = result.background;
+                text.classList.toggle("dark",result.dark);
+            } catch {
+                text.dataset.paper = "classic";
+            }
+        }
         if (rotation) orientReader(text, rotation, sx, sy, current.lang === 'ja');
         box.node.classList.remove("compact");
         let size = minimumOnly ? 12 : Math.min(24, Math.max(14, Math.round(current.clientWidth / 42)));

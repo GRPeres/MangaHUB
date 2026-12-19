@@ -18,6 +18,8 @@ test('translation font switches in place and persists across reloads', async ({ 
     await page.goto('/reader/' + chapter + '/2?translation=' + session + '&target=en');
     const bubble = page.locator('.translation');
     await expect(bubble).toHaveCSS('font-family', /Comic Neue/);
+    await expect(page.locator('.translated-layer')).toHaveAttribute('data-background','advanced');
+    await expect(bubble).toHaveAttribute('data-paper', /classic|solid|gradient|artwork/);
     await expect.poll(() => page.evaluate(() => [...document.fonts].some(f =>
         f.family.includes('Comic Neue') && f.status === 'loaded'))).toBe(true);
     await page.locator('[aria-label="Reader settings"]').tap();
@@ -27,6 +29,12 @@ test('translation font switches in place and persists across reloads', async ({ 
     expect(calls).toBe(1);
     await page.reload();
     await expect(bubble).toHaveCSS('text-transform', 'uppercase');
+    await page.locator('[aria-label="Reader settings"]').tap();
+    await page.locator('.reader-settings-menu').getByText('Advanced', { exact: true }).tap();
+    await page.getByText('Classic', { exact: true }).tap();
+    await expect(page.locator('.translated-layer')).toHaveAttribute('data-background','classic');
+    await page.reload();
+    await expect(page.locator('.translated-layer')).toHaveAttribute('data-background','classic');
 });
 
 for (const complete of [true, false]) {

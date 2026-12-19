@@ -34,6 +34,8 @@ input {accent-color:var(--mud-palette-primary);min-width:0}
 .box.selected {box-shadow:0 0 0 5px #7555fc;z-index:2}
 .box .translation {font:600 14px/1.08 "Segoe UI",sans-serif;letter-spacing:0;padding:1px;text-align:center;text-wrap:balance;overflow-wrap:normal;overflow:hidden;white-space:normal}
 .box .translation.dark {background:#101010;color:white}
+.paper-comparison {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));font-size:.8rem;text-align:center;row-gap:6px}
+.paper-comparison canvas {grid-column:1/-1;width:100%;max-height:30vh;object-fit:contain}
 .sample.compact .translation {visibility:hidden}
 .sample.compact::after {content:"…";position:absolute;top:0;right:0;display:grid;align-content:center;width:24px;height:24px;color:white;background:#6435bd;border-radius:50%;border:1px solid white;font-weight:700;line-height:1}
 .sample.compact {z-index:1}

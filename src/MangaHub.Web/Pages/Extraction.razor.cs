@@ -126,11 +126,17 @@ public partial class Extraction
         if (layout != null) zoom = await layout.InvokeAsync<int>("fitZoom", pageElement, zoom);
     }
 
+    private ElementReference paperPreview;
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        if (translationMode && preview != null && regions.FirstOrDefault(r=>r.Id==selected) is {} active)
+        {
+            layout ??= await JS.InvokeAsync<IJSObjectReference>("import", "./extraction-preview.js?v=9");
+            await layout.InvokeVoidAsync("comparePaper", pageElement, paperPreview, active.Bounds, active.Polygons);
+        }
         if (translationMode && !showOriginal && preview != null && samples.Count > 0)
         {
-            layout ??= await JS.InvokeAsync<IJSObjectReference>("import", "./extraction-preview.js");
+            layout ??= await JS.InvokeAsync<IJSObjectReference>("import", "./extraction-preview.js?v=9");
             await layout.InvokeVoidAsync("fit", pageElement);
         }
         else if (layout != null) await layout.InvokeVoidAsync("stop");

@@ -1,6 +1,6 @@
 @inject IJSRuntime JS
 @implements IAsyncDisposable
-<div class="translated-layer" data-font="@Font" @ref="layer" lang="@Data.Target">
+<div class="translated-layer" data-font="@Font" data-background="@Background" @ref="layer" lang="@Data.Target">
     @foreach (var bubble in Data.Bubbles)
     {
         var b = bubble.Bounds;
@@ -16,6 +16,7 @@
 }
 @code {
     [Parameter] public string Font { get; set; } = "comic";
+    [Parameter] public string Background { get; set; } = "advanced";
     [Parameter, EditorRequired] public MangaHub.Core.Dto.ReaderTranslation Data { get; set; } = default!;
     private string? expanded;
     private ElementReference layer;
@@ -24,7 +25,7 @@
     protected override async Task OnAfterRenderAsync(bool first)
     {
         if (!first) return;
-        module = await JS.InvokeAsync<IJSObjectReference>("import","./extraction-preview.js?v=8");
+        module = await JS.InvokeAsync<IJSObjectReference>("import","./extraction-preview.js?v=9");
         if (disposed) { await module.DisposeAsync(); return; }
         watcher = await module.InvokeAsync<IJSObjectReference>("watchReader",layer);
         if (disposed) await Stop();

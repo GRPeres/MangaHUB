@@ -208,6 +208,10 @@
                     </div>
                     @if (translationMode && regions.FirstOrDefault(r=>r.Id==selected) is {} active)
                     {
+                        <div class="paper-comparison">
+                            <span>Original</span><span>Ink mask</span><span>Advanced</span>
+                            <canvas @ref="paperPreview" aria-label="Original region, ink mask and reconstructed background"></canvas>
+                        </div>
                         <p>@active.Text</p>
                         @foreach (var other in Comparisons)
                         {

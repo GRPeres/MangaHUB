@@ -126,6 +126,62 @@ test('ink and tinted paper never bleed through the translated box', async ({ pag
     await expect(page.locator('.translation').first()).toHaveCSS('background-color', 'rgb(255, 255, 255)');
 });
 
+test('advanced reconstructs strokes without copying ink into the background', async ({ page }) => {
+    await reader(page);
+    const result = await page.evaluate(async () => {
+        const { paper, comparePaper } = await import('/translation-paper.js?v=1');
+        const canvas = document.createElement('canvas');
+        canvas.width=160;
+        canvas.height=80;
+        const ctx=canvas.getContext('2d');
+        const area={width:160,height:80,x:0,y:0,r:160,b:80};
+        const sample = () => paper(canvas,area,null,[],true);
+        ctx.fillStyle='white';
+        ctx.fillRect(0,0,160,80);
+        ctx.fillStyle='black';
+        ctx.fillRect(0,0,64,80);
+        const plain=sample();
+        ctx.fillStyle='#ffcca0';
+        ctx.fillRect(0,0,160,80);
+        const tint=sample();
+        const grad=ctx.createLinearGradient(0,0,160,80);
+        grad.addColorStop(0,'#446699');
+        grad.addColorStop(1,'#ddeecc');
+        ctx.fillStyle=grad;
+        ctx.fillRect(0,0,160,80);
+        const ramp=sample().kind;
+        for (let x=0;x<160;x++) {
+            const v=135+Math.round(45*Math.sin(x/10));
+            ctx.fillStyle='rgb('+[v,v,v].join(',')+')';
+            ctx.fillRect(x,0,1,80);
+        }
+        const ambiguous=sample().kind;
+        const clean=ctx.getImageData(0,0,160,80);
+        ctx.font='bold 20px sans-serif';
+        ctx.fillStyle='black';
+        ctx.fillText('HELLO!',20,46);
+        const dialogue=sample().kind;
+        ctx.putImageData(clean,0,0);
+        ctx.fillStyle='black';
+        for (let x=20;x<145;x+=15) ctx.fillRect(x,25,3,22);
+        const art=sample().kind;
+        const adaptive=paper(canvas,area,null,[],false).kind;
+        const image=new Image();
+        image.src=canvas.toDataURL();
+        await image.decode();
+        const preview=document.createElement('canvas');
+        comparePaper({querySelector:()=>image},preview,[0,0,1,1],[]);
+        const pixel=x=>preview.getContext('2d').getImageData(x,30,1,1).data[0];
+        return {plain,tint,ramp,ambiguous,art,dialogue,adaptive,original:pixel(21),mask:pixel(181),repaired:pixel(341),
+            preserved:pixel(10)===pixel(330)};
+    });
+    expect(result.plain.background).toBe('rgb(255,255,255)');
+    expect(result.tint.background).toBe('rgb(255,204,160)');
+    expect(result).toMatchObject({ramp:'gradient',ambiguous:'classic',art:'artwork',dialogue:'artwork',adaptive:'classic',
+        original:0,mask:255,preserved:true});
+    expect(result.repaired).toBeGreaterThan(130);
+});
+
 test.describe('desktop', () => {
     test.use({ isMobile: false, hasTouch: false, viewport: { width: 1280, height: 800 } });
     test('desktop page turns win at both edges while center bubbles remain interactive', async ({ page }) => {

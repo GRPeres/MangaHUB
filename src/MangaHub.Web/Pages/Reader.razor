@@ -74,7 +74,7 @@
                          @onerror="OnPageLoadFailed" />
                     @if (!original && translations.TryGetValue(currentPageIndex,out var translated))
                     {
-                        <TranslatedBubbles @key="readerSettings.TranslationFont" Data="translated" Font="@readerSettings.TranslationFont" />
+                        <TranslatedBubbles @key="((readerSettings.TranslationFont, readerSettings.TranslationBackground))" Data="translated" Font="@readerSettings.TranslationFont" Background="@readerSettings.TranslationBackground" />
                     }
                     </div>
                 }
@@ -98,7 +98,7 @@
                      @onerror="OnPageLoadFailed" />
                 @if (!original && translations.TryGetValue(page,out var translated))
                 {
-                    <TranslatedBubbles @key="((translated, readerSettings.TranslationFont))" Data="translated" Font="@readerSettings.TranslationFont" />
+                    <TranslatedBubbles @key="((translated, readerSettings.TranslationFont, readerSettings.TranslationBackground))" Data="translated" Font="@readerSettings.TranslationFont" Background="@readerSettings.TranslationBackground" />
                 }
                 <button type="button"
                         class="reader-page-hit-area reader-page-hit-area-previous"
@@ -157,6 +157,11 @@
                         <MudSelectItem T="int" Value="1">Low (1 page)</MudSelectItem>
                         <MudSelectItem T="int" Value="3">Balanced (3 pages)</MudSelectItem>
                         <MudSelectItem T="int" Value="5">High (5 pages)</MudSelectItem>
+                    </MudSelect>
+                    <MudSelect T="string" Value="@readerSettings.TranslationBackground" ValueChanged="SetTranslationBackgroundAsync" Dense="true" Label="Translation background" Variant="Variant.Outlined">
+                        <MudSelectItem T="string" Value="@("advanced")">Advanced</MudSelectItem>
+                        <MudSelectItem T="string" Value="@("adaptive")">Adaptive</MudSelectItem>
+                        <MudSelectItem T="string" Value="@("classic")">Classic</MudSelectItem>
                     </MudSelect>
                     <MudSelect T="string" Value="@readerSettings.TranslationFont" ValueChanged="SetTranslationFontAsync" Dense="true" Label="Translation font" Variant="Variant.Outlined">
                         <MudSelectItem T="string" Value="@("comic")">Comic Neue</MudSelectItem>
@@ -826,6 +831,12 @@
         {
             await JS.InvokeVoidAsync("mangaHubReader.preloadPages", followingPages);
         }
+    }
+
+    private async Task SetTranslationBackgroundAsync(string background)
+    {
+        readerSettings = readerSettings with { TranslationBackground = background };
+        await ReaderSettings.SetAsync(readerSettings);
     }
 
     private async Task SetTranslationFontAsync(string font)

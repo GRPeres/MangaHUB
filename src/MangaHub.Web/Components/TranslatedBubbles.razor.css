@@ -18,6 +18,13 @@
 .translation {position:absolute;inset:0;display:grid;align-content:center;font:600 14px/1.08 "Segoe UI",sans-serif;letter-spacing:0;padding:1px;text-align:center;text-wrap:balance;overflow:hidden;background:white;color:black;border-radius:4px}
 .translation {overflow-wrap:anywhere}
 .translation.dark {background:black;color:white}
+.translation[data-paper="artwork"], .translation[data-paper="gradient"] {
+    -webkit-text-stroke: max(1px,.14em) white;
+    paint-order: stroke fill;
+}
+.translation.dark[data-paper="artwork"], .translation.dark[data-paper="gradient"] {
+    -webkit-text-stroke-color: black;
+}
 .translation.upright {
     writing-mode: vertical-rl;
     text-orientation: mixed;
