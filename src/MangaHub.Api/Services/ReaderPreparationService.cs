@@ -215,7 +215,13 @@ public sealed class ReaderPreparationService(
                     allowLanguageFallback, allowChapterJump, CancellationToken.None, progress,
                     requestedChapter: requestedChapter, imageQuality: imageQuality,
                     onPlayable: playable => Update(jobId, status => status with { Launch = playable }),
-                    nativeOnly: settings is { Available:true, Enabled:true });
+                    nativeOnly: settings is { Available:true, Enabled:true },
+                    translatePrevious: beforeCachedChapterId.HasValue && settings is { Available:true, Enabled:true });
+                if (launch?.RequiresTranslation == true)
+                {
+                    Update(jobId,status=>status with { Stage="Preparing machine translation", TranslationPending=true });
+                    launch = await beta!.Attach(userId,launch,settings!.Targets,CancellationToken.None);
+                }
             }
             catch (ReaderService.MangaDexLanguageFallbackRequiredException missing) when (settings is { Available:true })
             {
@@ -336,10 +342,10 @@ public sealed class ReaderPreparationService(
         {
             Update(jobId, status => status with
             {
-                Stage = "The next MangaDex chapter has a gap",
+                Stage = "The available MangaDex chapter has a gap",
                 IsComplete = true,
                 IsFailed = true,
-                Error = "The next available chapter skips part of your reading progress.",
+                Error = "There is a gap between these chapters.",
                 ChapterJump = ex.ChapterJump
             });
         }

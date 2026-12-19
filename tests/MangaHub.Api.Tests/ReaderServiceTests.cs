@@ -404,6 +404,55 @@ public sealed class ReaderServiceTests
         Assert.Contains("vertical=true", launch.ReaderUrl);
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task PreviousRanksTranslatedChaptersBeforeDistantNativeChapters(bool cachedSpanish, bool nativeTie)
+    {
+        await using var db = TestDb.Create();
+        var user = Guid.NewGuid();
+        var entry = new MangaEntry { Title = "Series", MangaDexId = "series" };
+        var series = new MangaSeries { Title = "Series", Source = "mangadex-cache", ExternalId = "series" };
+        MangaChapter Add(string number,string language)
+        {
+            var chapter = new MangaChapter { Series = series, SourceId = number+language,
+                Language = language, ChapterNumber = number, PageCount = 10, ImageQuality = "original" };
+            db.Chapters.Add(chapter);
+            return chapter;
+        }
+        var current = Add("58","es");
+        Add("40","en");
+        if (cachedSpanish) Add("57","es");
+        db.UserMangaEntries.Add(new UserMangaEntry { UserId = user, MangaEntry = entry,
+            ReadingStatus = "reading", CurrentChapter = "58", CurrentChapterLanguage = "es", IsRead = true });
+        await db.SaveChangesAsync();
+        var source = new FakeMangaDexSource();
+        if (!cachedSpanish) source.Chapters.Add(new("57es","57","",10,"es"));
+        if (nativeTie) source.Chapters.Add(new("57en","57","",10,"en"));
+        source.Chapters.Add(new("40en","40","",10,"en"));
+        source.Chapters.Add(new("publisher","57.5","",0,"en"));
+        source.Pages["57en"] = source.Pages["57es"] = [new(0,"https://uploads.mangadex.org/data/hash/page.jpg")];
+        var service = CreateReaderService(db,new FakeArchiveReader(),"library",source,new FakeMangaDexChapterCache());
+        var preview = false;
+        var launch = await service.PrepareMangaDexChapterAsync(user,entry.Id,null,current.Id,"en",false,false,
+            CancellationToken.None, nativeOnly:true, translatePrevious:true, onPlayable:_ => preview=true);
+        Assert.Equal("57",launch!.CurrentChapter);
+        Assert.Equal(!nativeTie,launch.RequiresTranslation);
+        Assert.Equal(nativeTie,preview);
+        Assert.Contains(nativeTie ? "language=en" : "language=es",launch.ReaderUrl);
+        await Assert.ThrowsAsync<ReaderService.MangaDexChapterJumpConfirmationRequiredException>(() =>
+            service.PrepareMangaDexChapterAsync(user,entry.Id,null,launch.CachedChapterId,"en",false,false,
+                CancellationToken.None,nativeOnly:true,translatePrevious:true));
+        var back = await service.PrepareMangaDexChapterAsync(user,entry.Id,launch.CachedChapterId,null,"es",
+            true,false,CancellationToken.None);
+        Assert.Equal("58",back!.CurrentChapter);
+        db.ChangeTracker.Clear();
+        var shelf = await new ShelfRepository(db).GetAsync(user,entry.Id,CancellationToken.None);
+        Assert.Equal("58",shelf!.CurrentChapter);
+        Assert.True(shelf.IsRead);
+    }
+
     [Fact]
     public async Task PrepareMangaDexChapterAsync_NextChapterAdvancesProgress_ButPreviousChapterDoesNotRegressIt()
     {

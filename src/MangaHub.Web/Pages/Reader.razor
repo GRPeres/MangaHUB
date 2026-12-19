@@ -747,7 +747,8 @@
 
         var language = chapterJump.Language;
         CancelChapterJump();
-        await PrepareAdjacentChapterAsync(next, translateJump ? null : language, allowLanguageFallback: !translateJump, allowChapterJump: true);
+        var keepTranslation = translateJump || !next;
+        await PrepareAdjacentChapterAsync(next, keepTranslation ? null : language, allowLanguageFallback: !keepTranslation, allowChapterJump: true);
     }
 
     private async Task ReadChapterJumpAlternative(string language)

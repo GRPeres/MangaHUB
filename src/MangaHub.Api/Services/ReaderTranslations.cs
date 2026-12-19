@@ -63,6 +63,8 @@ public sealed partial class ReaderTranslations(ExtractionRepository repo, MangaH
     {
         var session = Guid.NewGuid();
         var visit = await Describe(launch.CachedChapterId, VisitKey(user, session), targets, ct);
+        if (visit == null && launch.RequiresTranslation)
+            throw new InvalidOperationException("Translation is unavailable for the previous chapter.");
         if (visit == null) return launch;
         await Put("visit", visit.Key, visit, ct);
         return launch with { ReaderUrl = launch.ReaderUrl + $"&translation={session}&target={visit.Target}" };

@@ -260,6 +260,7 @@ public sealed record ShelfImportResponse(int Imported, int CreatedCatalogEntries
 public sealed record ReaderLaunchResponse(string ReaderUrl, string CurrentChapter, int PageCount)
 {
     [System.Text.Json.Serialization.JsonIgnore] public Guid CachedChapterId { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore] public bool RequiresTranslation { get; init; }
 }
 public sealed record ReaderChapterMatch(string RequestedChapter, string MatchedChapter, string Language);
 public sealed record ReaderChapterJump(string CurrentChapter, string NextChapter, string Language, List<string> AlternativeLanguages);
