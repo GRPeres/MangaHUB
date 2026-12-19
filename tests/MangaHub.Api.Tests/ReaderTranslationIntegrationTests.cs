@@ -1,5 +1,6 @@
 using System.IO.Compression;
 using System.Net.Http.Json;
+using System.Text.Json;
 using MangaHub.Api.Repositories;
 using MangaHub.Api.Services;
 using MangaHub.Core.Dto;
@@ -18,6 +19,35 @@ namespace MangaHub.Api.Tests;
 public sealed class ReaderTranslationIntegrationTests
 {
     [Fact]
+    public void HybridIncludesOneReferenceAndCapsAdditionalUncertainPages()
+    {
+        LabTranslator.ChapterPage Page(int i, double score) =>
+            new(new(Guid.NewGuid(), i, "test"), [new(1, [0,0,1,1], "Hello", 1, "dialogue", score)]);
+        var clear = new[] { Page(0,.99), Page(1,.88) };
+        Assert.Empty(LabTranslator.ImageCandidates(clear,"text"));
+        Assert.Equal(1, Assert.Single(LabTranslator.ImageCandidates(clear,"hybrid")).Page.PageIndex);
+        var mixed = clear.Concat([Page(2,.6), Page(3,.4), Page(4,.2), Page(5,.5)]).ToArray();
+        Assert.Equal([4,3,5], LabTranslator.ImageCandidates(mixed,"hybrid").Select(x => x.Page.PageIndex));
+        Assert.Equal(mixed, LabTranslator.ImageCandidates(mixed,"image"));
+    }
+
+    [Fact]
+    public void ChapterValidatorIsolatesBadPagesAndUnsubstantiatedTerms()
+    {
+        var pages = Enumerable.Range(0,3).Select(i => new LabTranslator.ChapterPage(
+            new(Guid.NewGuid(),i,"test"), [new(1,[0,0,1,1],"Mr. Jones",1,"dialogue")])).ToArray();
+        var reply = LabTranslator.ParseChapter("""
+            {"lines":[{"page":0,"id":1,"translation":"Sr. Jones"},
+                      {"page":1,"id":1,"translation":"Duke"},{"page":1,"id":1,"translation":"Duke"}],
+             "glossary":[{"source":"Mr.","target":"Sr.","kind":"address"},
+                         {"source":"Mr.","target":"Duke","kind":"name"},
+                         {"source":"Other","target":"Jones","kind":"alias"}]}
+            """, pages);
+        Assert.Equal(0, Assert.Single(reply.Pages).Key);
+        Assert.Equal("Sr.", Assert.Single(reply.Glossary).Target);
+    }
+
+    [Fact]
     public void AlternativeRequiresReadableSupportedPagesAndDoesNotSkipGaps()
     {
         MangaHub.Core.Sources.MangaSourceChapter[] chapters = [
@@ -35,6 +65,8 @@ public sealed class ReaderTranslationIntegrationTests
     {
         public int Calls;
         public int PageIndex;
+        public Queue<string> Responses { get; } = new();
+        public List<string> Requests { get; } = [];
         public HttpClient CreateClient(string name) => new(this, false);
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
@@ -46,6 +78,13 @@ public sealed class ReaderTranslationIntegrationTests
                         [[[.1,.24], [.24,.1], [.3,.16], [.16,.3]]])], 10, 20, false, ExtractionRepository.Version))
                 });
             Calls++;
+            if (Responses.TryDequeue(out var reply))
+            {
+                Requests.Add(request.Content!.ReadAsStringAsync(token).GetAwaiter().GetResult());
+                return Task.FromResult(new HttpResponseMessage { Content = new StringContent(
+                    "data: " + JsonSerializer.Serialize(new { type = "response.output_text.delta", delta = reply })
+                    + "\ndata: {\"type\":\"response.completed\",\"response\":{\"usage\":{\"input_tokens\":10,\"output_tokens\":2}}}\n") });
+            }
             return Task.FromResult(new HttpResponseMessage { Content = new StringContent($$$$"""
                 data: {"type":"response.output_text.delta","delta":"[{\"page\":{{{{PageIndex}}}},\"id\":1,\"translation\":\"Oi!\"}]"}
                 data: {"type":"response.completed","response":{"usage":{"input_tokens":10,"output_tokens":2}}}
@@ -372,6 +411,7 @@ public sealed class ReaderTranslationIntegrationTests
             Assert.Equal(2, local.Calls);
 
             // Changed dialogue needs one replacement. An invalid response must keep the old page.
+            refresh = TranslationTask.Refresh(a.Id, saver.Id, session, [0], 0);
             await service.Put("source-page", pageKey, new { Page = restoredPages[0], Saver = saved.Page.Hash }, default);
             await repo.Put("result", ExtractionRepository.ResultKey(saved.Page) + "auto/small", newer with {
                 Output = newer.Output with { Regions = [newer.Output.Regions[0] with { Text = "Good morning" }] } }, default);
@@ -380,18 +420,60 @@ public sealed class ReaderTranslationIntegrationTests
             Assert.Equal(4, local.Calls); // hybrid image attempt and text-only fallback
             Assert.Equal(.1, Assert.Single((await service.Cached(a.Id,session,saver.Id,default))![0].Bubbles).Bounds[0]);
             local.PageIndex = 0;
-            Assert.True(await service.WarmPage(refresh, 0, default));
+            Assert.False(await service.WarmPage(refresh, 0, default));
             Assert.Equal(5, local.Calls);
-            Assert.True(await service.WarmPage(refresh, 0, default));
+            Assert.False(await service.WarmPage(refresh, 0, default));
             Assert.Equal(5, local.Calls);
             Assert.Equal(.2, Assert.Single((await service.Cached(a.Id,session,saver.Id,default))![0].Bubbles).Bounds[0]);
             await service.Put("source-page", pageKey, new { Page = restoredPages[0], Saver = saved.Page.Hash }, default);
             await repo.Put("result", ExtractionRepository.ResultKey(saved.Page) + "auto/small",
                 newer with { Output = newer.Output with { Regions = [] } }, default);
-            Assert.True(await service.WarmPage(refresh, 0, default));
+            Assert.False(await service.WarmPage(refresh, 0, default));
             Assert.Equal(.1, Assert.Single((await service.Cached(a.Id,session,saver.Id,default))![0].Bubbles).Bounds[0]);
             Assert.Empty(await repo.OutdatedPages($"foo/bar/2/{version}/", 2, default));
             Assert.Equal(5, local.Calls);
+
+            // Real two-page CBZ, partial model reply, then only the missing page is retried.
+            await service.Put("policy", "current", new TranslationPolicy(true, 10, "hybrid"), default);
+            using (var zip = new ZipArchive(File.Create(active), ZipArchiveMode.Create))
+            {
+                using var picture = new ImageMagick.MagickImage(ImageMagick.MagickColors.White, 1400, 2000);
+                foreach (var name in new[] { "01.jpg", "02.jpg" })
+                {
+                    using var stream = zip.CreateEntry(name).Open();
+                    stream.Write(picture.ToByteArray(ImageMagick.MagickFormat.Jpeg));
+                }
+            }
+            await db.Database.ExecuteSqlRawAsync("DELETE FROM extraction_lab WHERE kind IN ('beta-source-page','beta-source-ready')");
+            manga.Description = "A story of friends";
+            manga.Category = "Adventure";
+            await db.SaveChangesAsync();
+            var job = new TranslationTask(a.Id,manga.Id,saver.Id,TranslationPriority.Update);
+            var used = (await service.Dashboard(default)).Used;
+            local.Responses.Enqueue("""
+                {"lines":[{"page":0,"id":1,"translation":"Oi!"}],"glossary":[{"source":"Hello","target":"Oi","kind":"term"}]}
+                """);
+            local.Responses.Enqueue("""{"lines":[{"page":1,"id":1,"translation":"Oi de novo!"}]}""");
+            Assert.True(await service.WarmPage(job,0,default));
+            Assert.Empty(local.Requests);
+            Assert.False(await service.WarmPage(job,1,default));
+            Assert.Equal(2, local.Requests.Count);
+            static JsonElement Parts(string json) => JsonDocument.Parse(json).RootElement.GetProperty("input")[0].GetProperty("content");
+            var sent = Parts(local.Requests[0]);
+            Assert.Contains("A story of friends", sent[0].GetProperty("text").GetString());
+            Assert.Contains("Adventure", sent[0].GetProperty("text").GetString());
+            Assert.Equal(2, JsonDocument.Parse(sent[1].GetProperty("text").GetString()!).RootElement.GetProperty("pages").GetArrayLength());
+            var image = Assert.Single(sent.EnumerateArray(), i => i.GetProperty("type").GetString() == "input_image");
+            var jpeg = Convert.FromBase64String(image.GetProperty("image_url").GetString()!.Split(',')[1]);
+            Assert.True(new ImageMagick.MagickImageInfo(jpeg).Height <= 1800);
+            var retry = Parts(local.Requests[1]);
+            Assert.Contains("Oi", retry[0].GetProperty("text").GetString());
+            var retryPages = JsonDocument.Parse(retry[1].GetProperty("text").GetString()!).RootElement.GetProperty("pages");
+            Assert.Equal(1, Assert.Single(retryPages.EnumerateArray()).GetProperty("page").GetInt32());
+            Assert.Equal(used+2, (await service.Dashboard(default)).Used);
+            Assert.Equal("Oi de novo!", Assert.Single((await service.Cached(a.Id,session,saver.Id,default))![1].Bubbles).Text);
+            Assert.Single(await service.ReadyChapters(a.Id,default));
+            Assert.Single(await repo.List<LabTranslator.Term[]>("beta-glossary","foo/en/pt-BR/",default));
             await service.Put("policy", "current", new TranslationPolicy(false, 50, "text"), default);
             Assert.Null(await service.Page(a.Id, first, c.Id, 0, default));
         }

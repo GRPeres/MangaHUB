@@ -63,10 +63,14 @@ public sealed class ChatGptProposalProvider(IConfiguration configuration, IHttpC
     public Task<Completion> TranslateAsync(string model, string instructions, List<object> content, CancellationToken token) =>
         SendDraftAsync(model, instructions, content, token, false);
 
-    private async Task<Completion> SendDraftAsync(string model, string instructions, object input, CancellationToken token, bool webResearch)
+    internal Task<Completion> TranslateChapterAsync(string model, string instructions, List<object> content, CancellationToken token) =>
+        SendDraftAsync(model, instructions, content, token, false, chapter: true);
+
+    private async Task<Completion> SendDraftAsync(string model, string instructions, object input, CancellationToken token, bool webResearch, bool chapter = false)
     {
         var credentials = await GetCredentialsAsync(token);
         using var client = clients.CreateClient();
+        if (chapter) client.Timeout = TimeSpan.FromMinutes(4);
         using var request = new HttpRequestMessage(HttpMethod.Post, "https://api.openai.com/v1/responses");
         request.Headers.Authorization = new("Bearer", credentials.access_token);
         request.Headers.UserAgent.ParseAdd("MangaHub/1.0");
@@ -110,7 +114,7 @@ public sealed class ChatGptProposalProvider(IConfiguration configuration, IHttpC
             {
                 case "response.output_text.delta":
                     result.Append(node.GetProperty("delta").GetString());
-                    if (result.Length > 24000) throw new InvalidOperationException("ChatGPT proposal exceeded the local response limit.");
+                    if (result.Length > (chapter ? 160000 : 24000)) throw new InvalidOperationException("ChatGPT response exceeded the local response limit.");
                     break;
                 case "response.completed":
                     if (string.IsNullOrWhiteSpace(result.ToString()))

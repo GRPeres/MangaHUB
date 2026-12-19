@@ -1,4 +1,5 @@
 using MangaHub.Api.Repositories;
+using MangaHub.Core.Dto;
 using MangaHub.Core.Services;
 using MangaHub.Core.Sources;
 using Microsoft.EntityFrameworkCore;
@@ -12,6 +13,15 @@ public sealed record TranslationTask(Guid User, Guid Entry, Guid Chapter, Transl
     internal (string Number, string Target)? Published { get; set; }
     internal Guid? Session { get; init; }
     internal int[]? UpgradePages { get; set; }
+    internal List<ReaderTranslations.PendingPage> Pending { get; } = [];
+    internal SortedDictionary<int,string> Previous { get; } = [];
+    internal void Remember(int index, ReaderTranslation translation)
+    {
+        var dialogue = string.Join(" ", translation.Bubbles.Select(b => b.Text));
+        if (dialogue.Length == 0) return;
+        Previous[index] = dialogue[..Math.Min(1200, dialogue.Length)];
+        while (Previous.Count > 32) Previous.Remove(Previous.Keys.First());
+    }
     public static TranslationTask Refresh(Guid user, Guid chapter, Guid session, IEnumerable<int> stale, int start) =>
         new(user, Guid.Empty, chapter, TranslationPriority.Reading)
         {
@@ -113,6 +123,11 @@ public sealed partial class ReaderTranslations
     public async Task<bool> WarmPage(TranslationTask job, int index, CancellationToken ct)
     {
         job.Published = null;
+        if (index == 0)
+        {
+            job.Pending.Clear();
+            job.Previous.Clear();
+        }
         if (!await CanWarm(ct)) return false;
         // An explicit reader visit can refresh an already-read chapter, but never
         // publish a new release or create missing pages on behalf of that visit.
@@ -121,7 +136,7 @@ public sealed partial class ReaderTranslations
             if (job.UpgradePages is not { } pages || index < 0 || index >= pages.Length) return false;
             var active = await ActiveVisit(job.User, session, job.Chapter, ct);
             if (active == null || pages[index] < 0 || pages[index] >= active.Pages) return false;
-            if (await ProcessPage(job.User, active, pages[index], true, ct, upgradeOnly: true) == null) return false;
+            if (!await CollectPage(job, active, pages[index], index+1 == pages.Length, true, ct)) return false;
             return index + 1 < pages.Length;
         }
         var settings = await Settings(job.User, ct);
@@ -154,10 +169,10 @@ public sealed partial class ReaderTranslations
         if (job.UpgradePages is { } outdated)
         {
             if (index >= outdated.Length) return false;
-            if (await ProcessPage(job.User, visit, outdated[index], true, ct, upgradeOnly: true) == null) return false;
+            if (!await CollectPage(job, visit, outdated[index], index+1 == outdated.Length, true, ct)) return false;
             return index + 1 < outdated.Length;
         }
-        if (await ProcessPage(job.User, visit, index, true, ct) == null) return false;
+        if (!await CollectPage(job, visit, index, index+1 == visit.Pages, false, ct)) return false;
         if (index + 1 < visit.Pages) return true;
         await Put("source-ready", key, ready, ct);
         job.Published = (visit.Number, visit.Target);

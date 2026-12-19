@@ -29,7 +29,28 @@ Opt-in includes background translation. Release sync already collects all langua
 The existing prefetch job checks the next update for Reading and On hiatus,
 and the opening chapter of Planned entries. Reader look-ahead has priority over
 updates, then Planned. There is no translation of the historical backlog.
-Background work can send the same text and images to OpenAI as a reader request.
+Background translation collects ordered OCR text, types and coordinates one page
+at a time, releasing the reader lock between pages. It sends the untranslated
+pages together. A group closes at chapter end, the remaining page allowance,
+48 dialogue pages, 240 regions or 32,000 source characters, whichever comes
+first (the page crossing a threshold stays intact). Image mode groups at most
+three pages. Hybrid sends the least confident page, even for clear OCR, and up
+to two additional uncertain pages. Selected images are resized to fit 1280 by
+1800, stripped of metadata and sent as JPEG, up to 8 MiB combined. Unsupported
+images are omitted. Text mode sends no images.
+
+Requests include title, source title when different, chapter number, categories,
+synopsis and a shared glossary per MangaDex series and source/target language
+pair. Groups can include translated excerpts from two preceding pages.
+New glossary pairs are accepted only when present in corresponding source and
+translated lines. Earlier terms win conflicts, with at most 80 entries per pair.
+Glossary matches are evidence of use, not human verification of correctness.
+Immediate page requests use the same metadata and glossary but do not wait
+for the group. Hybrid sends an image there only for uncertain OCR.
+
+Each group has a four-minute request timeout. Page validation is independent;
+valid pages are cached before one text-only retry for invalid or missing pages.
+Cache hits and verified layout-only OCR upgrades do not trigger retranslation.
 It shares the reader's daily allowance, including failed attempts, with no separate
 reserve. A stopped batch can reuse saved pages during a later eligible sweep.
 Only fully prepared chapters contribute translated availability to Shelf Updates;
@@ -42,7 +63,7 @@ fit inline and pass taps through to the page. Desktop readers can expand compact
 bubbles. After completing a chapter, readers can rate four dimensions
 and flag a page. Reviews and session measurements are separate from general analytics.
 
-Operations > Translation beta controls the pause switch, text/hybrid/image mode
+Admin settings > Translation beta controls the pause switch, text/hybrid/image mode
 and daily UTC page limit. Saved policy overrides the initial environment default.
 The budget counts attempted uncached pages with text, including failures, not
 tokens or requests. Image retries can add one provider call. Pausing prevents

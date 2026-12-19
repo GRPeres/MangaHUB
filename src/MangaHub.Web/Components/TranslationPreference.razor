@@ -9,7 +9,8 @@
             <MudText Typo="Typo.body2">
                 When your languages are missing, translate into @(Offer ?? settings?.Targets.FirstOrDefault()) automatically.
                 This includes preloading the next chapter and the opening chapter of Planned titles, even while you’re away.
-                OCR text and sometimes page images go to OpenAI. Translations are shared with other readers.
+                OpenAI receives chapter dialogue, manga details, glossary terms and, depending on the mode, page images.
+                Translations and glossaries are shared with other readers.
                 Reading completion and optional feedback are recorded for the beta.
             </MudText>
             @if (Offer != null)

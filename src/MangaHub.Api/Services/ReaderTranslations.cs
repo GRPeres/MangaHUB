@@ -34,7 +34,7 @@ public sealed partial class ReaderTranslations(ExtractionRepository repo, MangaH
     public async Task<BetaSettings> Settings(Guid user, CancellationToken ct)
     {
         if (!Configured) return new(false, false, []);
-        var account = await db.Users.FindAsync([user], ct);
+        var account = await db.Users.AsNoTracking().SingleOrDefaultAsync(u => u.Id == user, ct);
         if (account == null || !CurrentUserService.IsAdmin(account)) return new(false, false, []);
         var allowed = config.GetSection(Root + "Accounts").Get<string[]>() ?? [];
         if (allowed.Length > 0 && !allowed.Contains(user.ToString(), StringComparer.OrdinalIgnoreCase)) return new(false, false, []);
@@ -150,7 +150,7 @@ public sealed partial class ReaderTranslations(ExtractionRepository repo, MangaH
     {
         var visit = await ActiveVisit(user, session, chapter, ct);
         if (visit == null || index < 0 || index >= visit.Pages) return null;
-        return await ProcessPage(user, visit, index, false, ct, generating);
+        return await ProcessPage(user, visit, index, ct, generating);
     }
 
     // Yield between background pages; never interrupt a paid request already in flight.
@@ -208,10 +208,11 @@ public sealed partial class ReaderTranslations(ExtractionRepository repo, MangaH
             Bubbles = regions.Select((r,i) => Bubble(r,bubbles[i].Text)).ToArray() };
     }
 
-    private async Task<ReaderTranslation?> ProcessPage(Guid user, Visit visit, int index, bool background, CancellationToken ct,
-        Func<Task>? generating = null, bool upgradeOnly = false)
+    private async Task<ReaderTranslation?> ProcessPage(Guid user, Visit visit, int index, CancellationToken ct,
+        Func<Task>? generating = null, bool upgradeOnly = false, TranslationTask? collect = null)
     {
         var chapter = visit.Chapter;
+        var background = collect != null;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(85));
         ct = timeout.Token;
@@ -277,25 +278,29 @@ public sealed partial class ReaderTranslations(ExtractionRepository repo, MangaH
                 var moved = await Reposition(cached, result, regions, dialogueHash, ct);
                 if (moved != null) return await Store(moved);
             }
+            if (regions.Length == 0)
+                return await Store(new(visit.Target, result.Output.Width, result.Output.Height, [], false));
+            if (collect != null)
+            {
+                collect.Pending.Add(new(new(page, regions), cacheKey, identity.Series, identity.SourceId,
+                    result.Output.Width, result.Output.Height, result.Output.DetectorVersion, saver, upgrade));
+                return null; // Deferred until the chapter or bounded group is ready.
+            }
+            var context = await Context(identity.Series, visit, [], ct);
             var today = Day + "/";
             var measureKey = today + Guid.NewGuid();
-            if (regions.Length > 0)
-            {
-                // The single API owns PageSlot. Reserve before sending, including interrupted attempts.
-                if (await Used(today, ct) >= policy.DailyPages)
-                    throw new ArgumentException(BudgetExhausted);
-                if (generating != null) await generating();
-                await Put("usage", measureKey, new Measurement(visit.Version, "failed", -1, 0, false), ct);
-            }
-            var batch = await translator.Translate(new(chapter, index, 1, visit.Engine, "auto", visit.Mode, visit.Target, page.Hash), ct, reader: true);
+            // The single API owns PageSlot. Reserve before sending, including interrupted attempts.
+            if (await Used(today, ct) >= policy.DailyPages)
+                throw new ArgumentException(BudgetExhausted);
+            if (generating != null) await generating();
+            await Put("usage", measureKey, new Measurement(visit.Version, "failed", -1, 0, false), ct);
+            var batch = await translator.Translate(new(chapter, index, 1, visit.Engine, "auto", visit.Mode, visit.Target, page.Hash), ct, reader: true, context: context);
             var lines = batch.Lines.ToDictionary(l => l.Id);
             var bubbles = regions.Where(r => lines[r.Id].SkipReason == null)
                 .Select(r => Bubble(r, lines[r.Id].Translation)).ToArray();
             var translation = new ReaderTranslation(visit.Target, result.Output.Width, result.Output.Height, bubbles, batch.TextFallback);
-            if (regions.Length > 0)
-                await Put("usage", measureKey, new Measurement(visit.Version, "ok", batch.InputTokens + batch.OutputTokens ?? -1,
-                    batch.ElapsedMs, batch.TextFallback), ct);
-            if (upgrade && bubbles.Length < cached!.Page.Bubbles.Length) return await KeepPrevious(cached);
+            await Put("usage", measureKey, new Measurement(visit.Version, "ok", batch.InputTokens + batch.OutputTokens ?? -1,
+                batch.ElapsedMs, batch.TextFallback), ct);
             return await Store(translation);
         }
         finally { PageSlot.Release(); }
