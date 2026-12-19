@@ -100,8 +100,11 @@ for (const stacked of [true,false]) {
             await page.setViewportSize({width,height:760});
             await expect(page.locator('.translated-layer')).toHaveCSS('width',width+'px');
             for(let i=0;i<2;i++) await expect(spans.nth(i)).toHaveCSS('clip-path',/^polygon/);
-            const a=await spans.first().boundingBox(), b=await spans.nth(1).boundingBox();
-            expect(stacked?a.y+a.height:a.x+a.width).toBeLessThan(stacked?b.y:b.x);
+            // The layer resizes before ResizeObserver refits its children.
+            await expect.poll(() => spans.evaluateAll(([first,second],vertical) => {
+                const a=first.getBoundingClientRect(), b=second.getBoundingClientRect();
+                return vertical ? b.top-a.bottom : b.left-a.right;
+            },stacked)).toBeGreaterThan(0);
         }
     });
 }
