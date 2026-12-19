@@ -92,13 +92,39 @@ test('reader blends colored and textured backgrounds and follows text axes', asy
     const text = page.locator('.translation');
     await expect(text.first()).toHaveCSS('rotate', /-19.*deg/);
     await expect(text.first()).toHaveCSS('--paper', 'rgba(254,225,190,1)');
-    await expect(text.nth(1)).toHaveCSS('--wash', /linear-gradient\(to bottom/);
+    await expect(text.nth(1)).toHaveCSS('--wash', /data:image\/png/);
     await expect(text.nth(1)).toHaveCSS('color', 'rgb(255, 255, 255)');
     await expect(text.nth(2)).toHaveClass(/artwork/);
+    const blur = () => text.nth(2).evaluate(el => parseFloat(el.style.getPropertyValue('--paper-blur')));
+    const largeBlur = await blur();
+    expect(largeBlur).toBeGreaterThan(0);
     await expect(text.last()).toHaveCSS('rotate', '90deg');
     await expect(page.locator('.compact')).toHaveCount(0);
     await page.setViewportSize({ width: 320, height: 760 });
     await expect(page.locator('.translated-layer')).toHaveCSS('height', '480px');
+    await expect.poll(blur).toBeLessThan(largeBlur);
+});
+
+test('matching keeps the interior color even when the border is uniform', async ({ page }) => {
+    await reader(page);
+    await expect(page.locator('.adaptive')).toHaveCount(4);
+    await page.evaluate(() => {
+        const canvas = document.createElement('canvas');
+        canvas.width = 400;
+        canvas.height = 600;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#888';
+        ctx.fillRect(0,0,400,600);
+        ctx.fillStyle = '#5858bb';
+        ctx.fillRect(174,367,48,34);
+        ctx.fillStyle = 'black';
+        ctx.fillRect(197,367,2,34);
+        document.querySelector('img').src = canvas.toDataURL();
+    });
+    const center = page.locator('.translation').nth(1);
+    await expect(center).toHaveCSS('--paper', 'rgba(88,88,187,1)');
+    await expect(center).toHaveCSS('--wash', /data:image\/png/);
+    await expect(page.locator('.translation').first()).toHaveCSS('--wash', 'rgba(136,136,136,1)');
 });
 
 test.describe('desktop', () => {

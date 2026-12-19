@@ -32,7 +32,8 @@
     background: var(--wash);
 }
 .translation.artwork::before {
-    backdrop-filter: blur(4px);
+    backdrop-filter: blur(var(--paper-blur));
+    opacity: .84;
     mask-image: linear-gradient(to right,transparent,#000 7%,#000 93%,transparent),
                 linear-gradient(to bottom,transparent,#000 12%,#000 88%,transparent);
     mask-composite: intersect;

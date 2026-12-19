@@ -99,42 +99,85 @@ function lettering(box, bitmap) {
     return {angle, w: w*scale, h: h*scale};
 }
 
-// Median border colors resist stray ink. Preserve a simple gradient; feather
-// complex backgrounds so the backing doesn't look like a pasted white label.
+// Sample in lettering coordinates. Local medians suppress thin strokes while
+// retaining changes in the paper underneath, including inside the box.
+function paperField(bitmap, cx, cy, w, h, angle) {
+    const cos = Math.cos(angle), sin = Math.sin(angle);
+    const width = Math.max(1, Math.round(w)), height = Math.max(1, Math.round(h));
+    const tile = Math.max(8, Math.min(32, Math.round(Math.min(w,h) / 7)));
+    const cols = Math.max(1, Math.round(width / tile)), rows = Math.max(1, Math.round(height / tile));
+    const capacity = Math.ceil(width / cols) * Math.ceil(height / rows);
+    const channels = [0,1,2].map(() => new Uint8Array(capacity));
+    const histograms = [0,1,2].map(() => new Uint32Array(256));
+    let samples = 0;
+    const cells = new Uint8ClampedArray(cols * rows * 4);
+    let texture = 0;
+    for (let row = 0; row < rows; row++) {
+        const top = Math.round(row * height / rows), bottom = Math.round((row+1) * height / rows);
+        for (let col = 0; col < cols; col++) {
+            const left = Math.round(col * width / cols), right = Math.round((col+1) * width / cols);
+            let n = 0;
+            for (let y = top; y < bottom; y++) {
+                const v = y + .5 - height / 2;
+                for (let x = left; x < right; x++) {
+                    const u = x + .5 - width / 2;
+                    const px = Math.floor(cx + u*cos - v*sin), py = Math.floor(cy + u*sin + v*cos);
+                    if (px < 0 || py < 0 || px >= bitmap.width || py >= bitmap.height) continue;
+                    const offset = (py * bitmap.width + px) * 4;
+                    for (let c = 0; c < 3; c++) {
+                        const value = bitmap.data[offset+c];
+                        channels[c][n] = value;
+                        histograms[c][value]++;
+                    }
+                    n++;
+                }
+            }
+            const i = (row * cols + col) * 4;
+            samples += n;
+            for (let c = 0; c < 3; c++) {
+                const values = channels[c].subarray(0,n).sort();
+                cells[i+c] = values[n >> 1] ?? 255;
+                texture += (values[Math.floor(n*.75)] - values[n >> 2]) || 0;
+            }
+            cells[i+3] = 255;
+        }
+    }
+    const paper = histograms.map(histogram => {
+        let remaining = samples >> 1;
+        for (let value = 0; value < 255; value++)
+            if ((remaining -= histogram[value]) < 0) return value;
+        return 255;
+    });
+    let variation = 0;
+    for (let i = 0; i < cells.length; i += 4)
+        variation += Math.max(...paper.map((v,c) => Math.abs(v - cells[i+c])));
+    return { paper, cells, cols, rows, variation: variation / (cols*rows), texture: texture / (3*cols*rows) };
+}
+
 function paintReader(text, bitmap, area, rotation, sx, sy, verticalScript) {
     const cx = (area.x+area.r)/2, cy = (area.y+area.b)/2;
     const w = rotation?.w ?? area.r-area.x, h = rotation?.h ?? area.b-area.y;
     const angle = rotation?.angle ?? 0;
-    const cos = Math.cos(angle), sin = Math.sin(angle);
-    const sample = (u,v) => {
-        const x = Math.max(0, Math.min(bitmap.width-1, Math.floor(cx + u*w*cos - v*h*sin)));
-        const y = Math.max(0, Math.min(bitmap.height-1, Math.floor(cy + u*w*sin + v*h*cos)));
-        const k = (y*bitmap.width+x)*4;
-        return [bitmap.data[k], bitmap.data[k+1], bitmap.data[k+2]];
-    };
-    const sides = [[],[],[],[]];
-    for (let i=0; i<21; i++) {
-        const p = (i-10)/22;
-        sides[0].push(sample(-.48,p));
-        sides[1].push(sample(.48,p));
-        sides[2].push(sample(p,-.48));
-        sides[3].push(sample(p,.48));
-    }
-    const median = colors => [0,1,2].map(k =>
-        colors.map(c => c[k]).sort((a,b) => a-b)[Math.floor(colors.length/2)]);
-    const distance = (a,b) => Math.max(...a.map((c,k) => Math.abs(c-b[k])));
-    const [left,right,top,bottom] = sides.map(median);
-    const horizontal = distance(left,right) > distance(top,bottom);
-    const [start,end] = horizontal ? [left,right] : [top,bottom];
-    const colors = sides.flat(), paper = median(colors);
-    const artwork = colors.filter(c => Math.min(distance(c,start),distance(c,end),distance(c,paper)) > 32).length > 16;
+    const { paper, cells, cols, rows, variation, texture } = paperField(bitmap, cx, cy, w, h, angle);
+    const artwork = variation > 32 || (variation > 4 && texture > 32);
     const rgb = (c, alpha=1) => 'rgba(' + c.join(',') + ',' + alpha + ')';
     const dark = .2126*paper[0] + .7152*paper[1] + .0722*paper[2] < 120;
     text.style.setProperty('--paper', rgb(paper));
     text.style.setProperty('--ink', dark ? '#fff' : '#080808');
-    text.style.setProperty('--wash', artwork ? rgb(paper,.73)
-        : distance(start,end) < 9 ? rgb(paper)
-        : 'linear-gradient(' + (horizontal ? 'to right' : 'to bottom') + ',' + rgb(start) + ',' + rgb(end) + ')');
+    let wash = rgb(paper);
+    if (variation > 4) {
+        // Stretch a small color field instead of copying the source lettering.
+        const canvas = document.createElement('canvas');
+        canvas.width = cols;
+        canvas.height = rows;
+        canvas.getContext('2d').putImageData(new ImageData(cells, cols, rows), 0, 0);
+        wash = 'url("' + canvas.toDataURL() + '") center / 100% 100% no-repeat';
+        if (artwork) {
+            const radius = Math.min(w*sx, h*sy) * (.025 + Math.min(texture,100) / 2000);
+            text.style.setProperty('--paper-blur', Math.max(1, Math.min(10,radius)) + 'px');
+        }
+    }
+    text.style.setProperty('--wash', wash);
     text.classList.add('adaptive');
     text.classList.toggle('artwork', artwork);
     if (!rotation) return;
