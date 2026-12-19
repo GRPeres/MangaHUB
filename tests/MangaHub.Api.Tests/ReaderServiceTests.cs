@@ -495,26 +495,37 @@ public sealed class ReaderServiceTests
         Assert.Null(prefetchedChapter.LastReaderOpenedAt);
     }
 
-    [Fact]
-    public async Task MarkCurrentChapterReadAsync_MarksOnlyTheShelfCurrentChapterAsRead()
+    [Theory]
+    [InlineData("58", "58", true, true)]
+    [InlineData("58", "57", true, true)]
+    [InlineData("58", "58.1", true, false)]
+    [InlineData("58", "", true, false)]
+    [InlineData("57", "58", false, false)]
+    public async Task MarkCurrentChapterReadAsync_ResetsReminderOnlyWhenCaughtUp(
+        string finished, string latest, bool markedExpected, bool reset)
     {
         await using var db = TestDb.Create();
         var userId = Guid.NewGuid();
-        var entry = new MangaEntry { Title = "Berserk", MangaDexId = "berserk-id" };
+        var entry = new MangaEntry { Title = "Berserk", MangaDexId = "berserk-id", FallbackReaderUrl = "https://example.org/read" };
         var series = new MangaSeries { Title = "Berserk", Source = "mangadex-cache", ExternalId = "berserk-id" };
-        var chapter = new MangaChapter { Series = series, SourceId = "chapter-1", ChapterNumber = "1", PageCount = 20 };
+        var chapter = new MangaChapter { Series = series, SourceId = "chapter-1", ChapterNumber = finished, PageCount = 20 };
         db.MangaEntries.Add(entry);
         db.Series.Add(series);
         db.Chapters.Add(chapter);
-        db.UserMangaEntries.Add(new UserMangaEntry { UserId = userId, MangaEntry = entry, CurrentChapter = "1", ReadingStatus = "reading" });
+        var previous = DateTimeOffset.UtcNow.AddDays(-8);
+        db.UserMangaEntries.Add(new UserMangaEntry { UserId = userId, MangaEntry = entry, CurrentChapter = "58",
+            ReadingStatus = "reading", ExternalReaderLatestChapter = latest, LastExternalReaderVerifiedAt = previous });
         await db.SaveChangesAsync();
         var service = CreateReaderService(db, new FakeArchiveReader(), "library");
 
         var marked = await service.MarkCurrentChapterReadAsync(userId, entry.Id, chapter.Id, CancellationToken.None);
 
-        Assert.True(marked);
+        Assert.Equal(markedExpected, marked);
+        db.ChangeTracker.Clear();
         var shelf = await new ShelfRepository(db).GetAsync(userId, entry.Id, CancellationToken.None);
-        Assert.True(shelf!.IsRead);
+        Assert.Equal(markedExpected, shelf!.IsRead);
+        Assert.Equal(reset ? shelf.UpdatedAt : previous, shelf.LastExternalReaderVerifiedAt);
+        Assert.Equal(latest, shelf.ExternalReaderLatestChapter);
     }
 
     [Fact]

@@ -550,6 +550,11 @@ public sealed class ReaderService(
 
         shelfEntry.IsRead = true;
         shelfEntry.UpdatedAt = DateTimeOffset.UtcNow;
+        if (!string.IsNullOrWhiteSpace(shelfEntry.MangaEntry.FallbackReaderUrl)
+            && IsSameOrLaterChapter(shelfEntry.CurrentChapter, shelfEntry.ExternalReaderLatestChapter))
+        {
+            shelfEntry.LastExternalReaderVerifiedAt = shelfEntry.UpdatedAt;
+        }
         await shelf.SaveChangesAsync(cancellationToken);
         if (notifications is not null)
         {
