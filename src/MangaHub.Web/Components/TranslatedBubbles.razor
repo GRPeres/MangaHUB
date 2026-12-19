@@ -3,6 +3,8 @@
 <div class="translated-layer" data-font="@Font" data-background="@Background" @ref="layer" lang="@Data.Target">
     @foreach (var bubble in Data.Bubbles)
     {
+        @* Cached translations may predate skip normalization. *@
+        if (MangaHub.Core.Dto.TranslatedLine.IsSkipMarker(bubble.Text)) continue;
         var b = bubble.Bounds;
         <button class="sample" style="@Position(b)" data-vertical-angle="@bubble.VerticalAngle" data-lines="@(bubble.Polygons == null ? null : System.Text.Json.JsonSerializer.Serialize(bubble.Polygons))"
                 @onclick="()=>expanded=bubble.Text" aria-label="@bubble.Text">

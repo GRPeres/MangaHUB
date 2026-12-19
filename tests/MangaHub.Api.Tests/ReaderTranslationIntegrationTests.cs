@@ -61,6 +61,19 @@ public sealed class ReaderTranslationIntegrationTests
     }
 
     [Fact]
+    public void SkipMarkersAreNotDialogue()
+    {
+        var lines = LabTranslator.Parse("""
+            [{"page":0,"id":1,"translation":" skip "},{"page":0,"id":2,"translation":"[SKIP]"},
+             {"page":0,"id":3,"translation":"Skip it!"},{"page":0,"id":4,"skip":"effect"}]
+            """, [(0,1),(0,2),(0,3),(0,4)]);
+        Assert.Equal("unreadable", lines[0].SkipReason);
+        Assert.Equal("unreadable", lines[1].SkipReason);
+        Assert.Equal("Skip it!", lines[2].Translation);
+        Assert.Equal("effect", lines[3].SkipReason);
+    }
+
+    [Fact]
     public void ChapterValidatorIsolatesBadPagesAndUnsubstantiatedTerms()
     {
         var pages = Enumerable.Range(0,3).Select(i => new LabTranslator.ChapterPage(

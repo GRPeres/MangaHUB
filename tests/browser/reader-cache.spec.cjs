@@ -13,10 +13,13 @@ test('translation font switches in place and persists across reloads', async ({ 
         calls++;
         const data = translation(0);
         data.bubbles[0].allCaps = true;
+        data.bubbles.push({ bounds: [0.1, 0.6, 0.3, 0.1], text: 'SKIP' });
         return route.fulfill({ json: { 0: data, 1: data } });
     });
     await page.goto('/reader/' + chapter + '/2?translation=' + session + '&target=en');
     const bubble = page.locator('.translation');
+    await expect(page.locator('.translated-layer .sample')).toHaveCount(1);
+    await expect(bubble).toHaveText('Dialogue 0');
     await expect(bubble).toHaveCSS('font-family', /Comic Neue/);
     await expect(page.locator('.translated-layer')).toHaveAttribute('data-background','advanced');
     await expect(bubble).toHaveAttribute('data-paper', /classic|solid|gradient|artwork/);

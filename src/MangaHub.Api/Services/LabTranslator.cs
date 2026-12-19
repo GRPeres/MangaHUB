@@ -92,7 +92,8 @@ public sealed partial class LabTranslator(ExtractionRepository repo, ChatGptProp
             For dialogue and narration use {"page":0,"id":1,"translation":"..."}.
             For unreadable OCR or non-story material use {"page":0,"id":2,"skip":"unreadable"}.
             Allowed skip values: unreadable, credits, watermark, page-number, effect.
-            Never omit a region. Never include both translation and skip. No markdown or commentary.
+            Never omit a region. Never include both translation and skip. Never put a skip marker in translation.
+            No markdown or commentary.
             """;
         var model = Model!;
         var batch = await Send([.. pages], expected, model, textOnly, unsupportedImage ? textOnly : content,
@@ -152,7 +153,9 @@ public sealed partial class LabTranslator(ExtractionRepository repo, ChatGptProp
             if (!item.TryGetProperty("translation", out var value) ||
                 value.ValueKind != JsonValueKind.String || value.GetString() is not { Length: <= 1200 } text ||
                 string.IsNullOrWhiteSpace(text)) throw new ArgumentException(message);
-            lines.Add(new(page, id, text.Trim()));
+            lines.Add(TranslatedLine.IsSkipMarker(text)
+                ? new(page, id, "", "unreadable")
+                : new(page, id, text.Trim()));
         }
         if (remaining.Count != 0) throw new ArgumentException(message);
         return [.. lines];

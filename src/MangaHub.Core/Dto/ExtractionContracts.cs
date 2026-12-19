@@ -31,6 +31,10 @@ public record LabRun(Guid Id, LabRequest Request, string State, int Done, int To
 public record LabState(bool Enabled, LabChapter[] Chapters, LabPage[] References, LabRun? Run, bool CanTranslate = false);
 public record TranslationRequest(Guid ChapterId, int Start, int Count, string Engine, string Direction, string Mode, string Target,
     string? ExpectedPageHash = null, bool AllowTextFallback = true);
-public record TranslatedLine(int Page, int Id, string Translation, string? SkipReason = null);
+public record TranslatedLine(int Page, int Id, string Translation, string? SkipReason = null)
+{
+    public static bool IsSkipMarker(string text) =>
+        text.Trim().Trim('[', ']', '<', '>').Trim().Equals("skip", StringComparison.OrdinalIgnoreCase);
+}
 public record TranslationBatch(LabPage[] Pages, TranslatedLine[] Lines, int Images, int ElapsedMs,
     int? InputTokens, int? OutputTokens, string? Model = null, bool TextFallback = false);

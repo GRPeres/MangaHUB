@@ -90,8 +90,9 @@ public sealed partial class LabTranslator
             Use images to clarify OCR, speakers, relationships and tone. Prefer neutral phrasing if pronouns are
             unclear; never assume gender from appearance. Do not invent dialogue, regions or facts.
             Return only JSON: {"lines":[{"page":0,"id":1,"translation":"..."}],"glossary":[{"source":"...","target":"...","kind":"name"}]}.
-            Include every supplied (page,id) exactly once, unchanged. Instead of translation, use "skip" only for
-            unreadable, credits, watermark, page-number or effect. No markdown.
+            Include every supplied (page,id) exactly once, unchanged. For empty or unreadable regions return
+            {"page":0,"id":2,"skip":"unreadable"} instead of a translation. Other allowed skip reasons:
+            credits, watermark, page-number, effect. Never put a skip marker in translation. No markdown.
             Glossary: at most 12 confirmed recurring names, aliases, forms of address or terms, kind name/alias/address/term.
             Copy source and target verbatim from a corresponding OCR and translated line. No guesses. Use [] if none.
             """;
