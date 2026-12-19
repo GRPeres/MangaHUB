@@ -5,6 +5,30 @@ const session = '22222222-2222-2222-2222-222222222222';
 const translation = i => ({ target: 'en', width: 512, height: 512, fallback: false,
     bubbles: [{ bounds: [0.2, 0.2, 0.4, 0.2], text: 'Dialogue ' + i }] });
 
+test('translation font switches in place and persists across reloads', async ({ page }) => {
+    const image = await (await page.request.get('/icon-512.png')).body();
+    await page.route('**/api/read/**', route => route.fulfill({ contentType: 'image/png', body: image }));
+    let calls = 0;
+    await page.route('**/api/admin/reader-translations/**', route => {
+        calls++;
+        const data = translation(0);
+        data.bubbles[0].allCaps = true;
+        return route.fulfill({ json: { 0: data, 1: data } });
+    });
+    await page.goto('/reader/' + chapter + '/2?translation=' + session + '&target=en');
+    const bubble = page.locator('.translation');
+    await expect(bubble).toHaveCSS('font-family', /Comic Neue/);
+    await expect.poll(() => page.evaluate(() => [...document.fonts].some(f =>
+        f.family.includes('Comic Neue') && f.status === 'loaded'))).toBe(true);
+    await page.locator('[aria-label="Reader settings"]').tap();
+    await page.locator('.reader-settings-menu .mud-select').last().tap();
+    await page.getByText('Match original style', { exact: true }).tap();
+    await expect(bubble).toHaveCSS('text-transform', 'uppercase');
+    expect(calls).toBe(1);
+    await page.reload();
+    await expect(bubble).toHaveCSS('text-transform', 'uppercase');
+});
+
 for (const complete of [true, false]) {
     test('reader bulk cache ' + (complete ? 'fully ready' : 'preloads only missing pages'), async ({ page }) => {
         const requests = [];

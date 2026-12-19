@@ -2,7 +2,7 @@ namespace MangaHub.Core.Dto;
 
 public record BetaSettings(bool Available, bool Enabled, string[] Targets, string? PreferredLanguages = null);
 public record TranslationPolicy(bool Enabled, int DailyPages, string Mode);
-public record ReaderBubble(double[] Bounds, string Text, double[][][]? Polygons = null);
+public record ReaderBubble(double[] Bounds, string Text, double[][][]? Polygons = null, bool AllCaps = false);
 public record ReaderTranslation(string Target, int Width, int Height, ReaderBubble[] Bubbles, bool Fallback);
 public record TranslationPageEvent(bool Generating, ReaderTranslation? Page = null, string? Error = null,
     bool Retryable = false, bool BudgetExhausted = false);

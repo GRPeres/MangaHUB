@@ -1,20 +1,21 @@
 @inject IJSRuntime JS
 @implements IAsyncDisposable
-<div class="translated-layer" @ref="layer" lang="@Data.Target">
+<div class="translated-layer" data-font="@Font" @ref="layer" lang="@Data.Target">
     @foreach (var bubble in Data.Bubbles)
     {
         var b = bubble.Bounds;
         <button class="sample" style="@Position(b)" data-lines="@(bubble.Polygons == null ? null : System.Text.Json.JsonSerializer.Serialize(bubble.Polygons))"
                 @onclick="()=>expanded=bubble.Text" aria-label="@bubble.Text">
-            <span class="translation" dir="auto">@bubble.Text</span>
+            <span class="translation @(bubble.AllCaps ? "caps" : "")" dir="auto">@bubble.Text</span>
         </button>
     }
 </div>
 @if (expanded != null)
 {
-    <button class="expanded" @onclick="()=>expanded=null" aria-label="Close translation"><span dir="auto">@expanded</span></button>
+    <button class="expanded" data-font="@Font" lang="@Data.Target" @onclick="()=>expanded=null" aria-label="Close translation"><span dir="auto">@expanded</span></button>
 }
 @code {
+    [Parameter] public string Font { get; set; } = "comic";
     [Parameter, EditorRequired] public MangaHub.Core.Dto.ReaderTranslation Data { get; set; } = default!;
     private string? expanded;
     private ElementReference layer;
@@ -23,7 +24,7 @@
     protected override async Task OnAfterRenderAsync(bool first)
     {
         if (!first) return;
-        module = await JS.InvokeAsync<IJSObjectReference>("import","./extraction-preview.js?v=5");
+        module = await JS.InvokeAsync<IJSObjectReference>("import","./extraction-preview.js?v=6");
         if (disposed) { await module.DisposeAsync(); return; }
         watcher = await module.InvokeAsync<IJSObjectReference>("watchReader",layer);
         if (disposed) await Stop();

@@ -74,7 +74,7 @@
                          @onerror="OnPageLoadFailed" />
                     @if (!original && translations.TryGetValue(currentPageIndex,out var translated))
                     {
-                        <TranslatedBubbles Data="translated" />
+                        <TranslatedBubbles @key="readerSettings.TranslationFont" Data="translated" Font="@readerSettings.TranslationFont" />
                     }
                     </div>
                 }
@@ -98,7 +98,7 @@
                      @onerror="OnPageLoadFailed" />
                 @if (!original && translations.TryGetValue(page,out var translated))
                 {
-                    <TranslatedBubbles @key="translated" Data="translated" />
+                    <TranslatedBubbles @key="((translated, readerSettings.TranslationFont))" Data="translated" Font="@readerSettings.TranslationFont" />
                 }
                 <button type="button"
                         class="reader-page-hit-area reader-page-hit-area-previous"
@@ -157,6 +157,12 @@
                         <MudSelectItem T="int" Value="1">Low (1 page)</MudSelectItem>
                         <MudSelectItem T="int" Value="3">Balanced (3 pages)</MudSelectItem>
                         <MudSelectItem T="int" Value="5">High (5 pages)</MudSelectItem>
+                    </MudSelect>
+                    <MudSelect T="string" Value="@readerSettings.TranslationFont" ValueChanged="SetTranslationFontAsync" Dense="true" Label="Translation font" Variant="Variant.Outlined">
+                        <MudSelectItem T="string" Value="@("comic")">Comic Neue</MudSelectItem>
+                        <MudSelectItem T="string" Value="@("adaptive")">Match original style</MudSelectItem>
+                        <MudSelectItem T="string" Value="@("sans")">Sans serif</MudSelectItem>
+                        <MudSelectItem T="string" Value="@("serif")">Serif</MudSelectItem>
                     </MudSelect>
                 </section>
             </MudMenu>
@@ -819,6 +825,12 @@
         {
             await JS.InvokeVoidAsync("mangaHubReader.preloadPages", followingPages);
         }
+    }
+
+    private async Task SetTranslationFontAsync(string font)
+    {
+        readerSettings = readerSettings with { TranslationFont = font };
+        await ReaderSettings.SetAsync(readerSettings);
     }
 
     private async Task SetPreloadPageCountAsync(int pageCount)

@@ -196,6 +196,11 @@ function layout(minimumOnly = false, currentPage = current, image = currentPage?
         for (let y=box.y; y<box.b; y++)
             clearEdges += blank(box.x,y) + blank(box.r-1,y);
         const textured = clearEdges < .85 * 2 * (box.r-box.x+box.b-box.y);
+        // Approximate letter weight only on plain paper; artwork distorts ink density.
+        if (reader && current.dataset.font === "adaptive" && !textured && total >= 64) {
+            const ink = Math.min(light, total - light) / total;
+            if (ink > .02 && ink < .16) text.style.fontWeight = "400";
+        }
         if (!inline && (textured || occupied.some((other,j)=>j!==i && intersect(box,other)))) {
             box.node.classList.add("compact");
             box.node.dataset.reason = textured ? "artwork" : "overlap";
@@ -281,6 +286,11 @@ export function watchReader(layer) {
         }
     };
     const resize = new ResizeObserver(refresh);
+    if (layer.dataset.font === "comic" || layer.dataset.font === "adaptive") {
+        const weights = layer.dataset.font === "adaptive" ? [400, 700] : [700];
+        const pending = weights.map(w => w + ' 14px "Comic Neue"').filter(font => !document.fonts.check(font));
+        if (pending.length) Promise.allSettled(pending.map(font => document.fonts.load(font))).then(refresh);
+    }
     resize.observe(layer.parentElement);
     if (image) resize.observe(image);
     mobile.addEventListener("change", refresh);

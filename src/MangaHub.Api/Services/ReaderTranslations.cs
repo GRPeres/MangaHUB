@@ -220,7 +220,8 @@ public sealed partial class ReaderTranslations(ExtractionRepository repo, MangaH
                 .Select(l =>
                 {
                     var region = regions.Single(r => r.Id == l.Id);
-                    return new ReaderBubble(region.Bounds, l.Translation, region.Polygons);
+                    var caps = region.Text.Count(char.IsUpper) >= 4 && !region.Text.Any(char.IsLower);
+                    return new ReaderBubble(region.Bounds, l.Translation, region.Polygons, caps);
                 }).ToArray();
             var translation = new ReaderTranslation(visit.Target, result.Output.Width, result.Output.Height, bubbles, batch.TextFallback);
             await Put("source-page", cacheKey, new CachedPage(translation, saver ? null : page.Hash, saver ? page.Hash : null), ct);

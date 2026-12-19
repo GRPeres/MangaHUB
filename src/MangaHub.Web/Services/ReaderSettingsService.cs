@@ -2,12 +2,14 @@ using Microsoft.JSInterop;
 
 namespace MangaHub.Web.Services;
 
-public sealed record ReaderSettings(string PreferredLanguage = "en", int PreloadPageCount = 3, string ImageQuality = "original")
+public sealed record ReaderSettings(string PreferredLanguage = "en", int PreloadPageCount = 3, string ImageQuality = "original",
+    string TranslationFont = "comic")
 {
     public static ReaderSettings Normalize(ReaderSettings? settings) => new(
         string.IsNullOrWhiteSpace(settings?.PreferredLanguage) ? "en" : settings.PreferredLanguage,
         settings?.PreloadPageCount is 0 or 1 or 3 or 5 ? settings.PreloadPageCount : 3,
-        string.Equals(settings?.ImageQuality, "data-saver", StringComparison.OrdinalIgnoreCase) ? "data-saver" : "original");
+        string.Equals(settings?.ImageQuality, "data-saver", StringComparison.OrdinalIgnoreCase) ? "data-saver" : "original",
+        settings?.TranslationFont is "adaptive" or "sans" or "serif" ? settings.TranslationFont : "comic");
 }
 
 public sealed class ReaderSettingsService(IJSRuntime js)

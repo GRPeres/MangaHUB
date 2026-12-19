@@ -1,3 +1,18 @@
+@font-face {
+    font-family: "Comic Neue";
+    src: url("fonts/comic-neue/files/comic-neue-latin-400-normal.woff2") format("woff2");
+    font-weight: 400;
+    font-display: swap;
+}
+@font-face {
+    font-family: "Comic Neue";
+    src: url("fonts/comic-neue/files/comic-neue-latin-700-normal.woff2") format("woff2");
+    font-weight: 700;
+    font-display: swap;
+}
+[data-font="comic"] span, [data-font="adaptive"] span {font-family:"Comic Neue","Segoe UI",sans-serif;font-weight:700}
+[data-font="adaptive"] .caps {text-transform:uppercase}
+[data-font="serif"] span {font-family:Georgia,serif;font-weight:600}
 .translated-layer {position:absolute;inset:0;z-index:3;pointer-events:none}
 .sample {position:absolute;pointer-events:auto;background:transparent;cursor:zoom-in}
 .translation {position:absolute;inset:0;display:grid;align-content:center;font:600 14px/1.08 "Segoe UI",sans-serif;letter-spacing:0;padding:1px;text-align:center;text-wrap:balance;overflow:hidden;background:white;color:black;border-radius:4px}
