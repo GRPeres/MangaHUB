@@ -1,10 +1,36 @@
 import unittest
+from unittest.mock import patch
 import numpy as np
-from engine import group, region, classify, bubble_ids, join_words, is_effect, non_story
+from engine import group, region, classify, bubble_ids, join_words, is_effect, non_story, detector_size, read_line
 from server import Worker
 
 
 class LabTests(unittest.TestCase):
+    def test_detector_uses_spare_portrait_pixels_within_budget(self):
+        self.assertGreater(detector_size(940, 1400)[1], 960)
+        for w, h in [(960,960), (1010,1070), (4000,1200), (320,500), (500,1700)]:
+            a, b = detector_size(w,h)
+            self.assertLessEqual(a*b, 960**2)
+            self.assertEqual((a%32,b%32), (0,0))
+
+    def test_contrast_retry_is_bounded_and_requires_improvement(self):
+        crop = np.full((20,60,3), 170, np.uint8)
+        with patch('engine.recognize', side_effect=[('Hello',.92), ('',0), ('OK',.93),
+                                                   ('No',.73), ('XX',.75), ('',0)]) as rec:
+            self.assertEqual(read_line(None,None,crop,True), ('Hello',.92,False))
+            self.assertEqual(read_line(None,None,crop,True), ('OK',.93,True))
+            self.assertEqual(read_line(None,None,crop,True), ('No',.73,True))
+            self.assertEqual(read_line(None,None,crop,False), ('',0,False))
+            self.assertEqual(rec.call_count, 6)
+
+    def test_tinted_bubbles(self):
+        for shade in (185, 65):
+            image = np.full((300,300,3),128,np.uint8)
+            image[30:100,30:130] = shade
+            owners = bubble_ids(image, [((40,40,80,20),), ((40,70,80,20),)])
+            self.assertIsNotNone(owners[0])
+            self.assertEqual(*owners)
+
     def test_non_story_material(self):
         edge = [.5,.96,.03,.02]
         for label in ['MyleneScans','SCANS','Translator\nName','原作：Name']:

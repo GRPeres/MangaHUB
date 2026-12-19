@@ -23,12 +23,22 @@ def infer(model, pixels):
     return model.run(None, {model.get_inputs()[0].name: tensor})[0][0]
 
 
+def detector_size(w, h):
+    # Use spare pixels on rectangular pages, without exceeding the old square peak.
+    ratio = min(1.25, 1152 / max(w, h), 960 / (w*h)**.5)
+    size = tuple(max(32, round(n * ratio / 32) * 32) for n in (w, h))
+    if size[0] * size[1] > 960**2:
+        return tuple(max(32, int(n * ratio / 32) * 32) for n in (w, h))
+    return size
+
+
 def detect(model, image):
     h, w = image.shape[:2]
-    ratio = min(1, 960 / max(w, h))
-    size = tuple(max(32, round(n * ratio / 32) * 32) for n in (w, h))
+    size = detector_size(w, h)
     pixels = cv2.resize(image, size).astype(np.float32) / 255
-    prob = infer(model, (pixels - [.485, .456, .406]) / [.229, .224, .225])[0]
+    pixels -= [.485, .456, .406]
+    pixels /= [.229, .224, .225]
+    prob = infer(model, pixels)[0]
     contours = cv2.findContours((prob > .2).astype('uint8'), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0]
     for contour in contours[:3000]:
         x, y, a, b = cv2.boundingRect(contour)
@@ -63,6 +73,18 @@ def recognize(model, alphabet, crop):
     return ''.join(alphabet[i] for i in indices[keep]), float(predictions.max(axis=1)[keep].mean())
 
 
+def read_line(model, alphabet, crop, retry):
+    text, score = recognize(model, alphabet, crop)
+    if not retry or (text.strip() and score >= .8):
+        return text, score, False
+    gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
+    enhanced = cv2.createCLAHE(clipLimit=2., tileGridSize=(4, 4)).apply(gray)
+    candidate, confidence = recognize(model, alphabet, cv2.cvtColor(enhanced, cv2.COLOR_GRAY2BGR))
+    if candidate.strip() and confidence >= max(.6, score + .05):
+        return candidate, confidence, True
+    return text, score, True
+
+
 def bubble_ids(image, lines):
     """Find enclosed light/dark interiors. Keep ink holes and open balloons unassigned."""
     height, width = image.shape[:2]
@@ -71,8 +93,10 @@ def bubble_ids(image, lines):
     gray = cv2.cvtColor(cv2.resize(image, size), cv2.COLOR_BGR2GRAY)
     rows, cols = gray.shape
     labels = [None] * len(lines)
-    for dark in (False, True):
-        mask = (gray < 45 if dark else gray > 210).astype(np.uint8)
+    for dark, threshold in ((False, 210), (True, 45), (False, 175), (True, 80)):
+        if None not in labels:
+            break
+        mask = (gray < threshold if dark else gray > threshold).astype(np.uint8)
         # Seal small breaks in the outline before identifying the interior.
         mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
         _, ids, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=4)
@@ -91,7 +115,9 @@ def bubble_ids(image, lines):
                 continue
             if (cw >= w*scale*.85 and ch >= h*scale*.85 and area >= roi.size*.9
                     and area >= cw*ch*.25 and cw*ch < min(cols*rows*.28, cols**2*.36)):
-                labels[i] = (dark, int(label))
+                labels[i] = (dark, threshold, int(label))
+        # The last ROI is a view and would retain the entire label image.
+        del roi, ids, stats, mask
     return labels
 
 
@@ -256,9 +282,11 @@ class Engine:
                 if len(lines) > 500:
                     raise ValueError("Too many regions")
         lines, owners = join_words(lines, bubble_ids(image,lines))
+        retries = 8
         for j, (bounds, _, _, poly) in enumerate(lines):
             x,y,a,b = bounds
-            text, score = recognize(self.rec, self.alphabet, image[y:y+b, x:x+a])
+            text, score, retried = read_line(self.rec, self.alphabet, image[y:y+b, x:x+a], retries > 0)
+            retries -= retried
             lines[j] = (bounds, text, score, poly)
         effects = {id(line) for line, owner in zip(lines, owners) if is_effect(line, owner, language, w)}
         enclosed = {id(line) for line, owner in zip(lines, owners) if owner is not None}

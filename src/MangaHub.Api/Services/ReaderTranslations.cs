@@ -50,7 +50,7 @@ public sealed partial class ReaderTranslations(ExtractionRepository repo, MangaH
             """, ct) == 1;
 
     private string Version(string source, string target, string engine, string mode) =>
-        $"{source} > {target} / {Model} / {engine} {ExtractionRepository.Version} / {Prompt} / {mode}";
+        $"{source} > {target} / {Model} / {engine} {ExtractionRepository.TranslationCacheVersion} / {Prompt} / {mode}";
     private sealed record CachedPage(ReaderTranslation Page, string? Original = null, string? Saver = null);
     private static string SourceKey(string manga, string chapter, int pages) =>
         $"{manga.ToLowerInvariant()}/{chapter.ToLowerInvariant()}/{pages}/";

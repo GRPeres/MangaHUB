@@ -270,7 +270,7 @@ public sealed class ReaderTranslationIntegrationTests
 
             // Recreate a pre-upgrade page and exercise the startup migration before archiving.
             var hash = (await repo.Read(c.Id, 0, default, reader: true)).Page.Hash;
-            var version = $"en > pt-BR / fake / small {ExtractionRepository.Version} / prompt-1 / hybrid";
+            var version = $"en > pt-BR / fake / small {ExtractionRepository.TranslationCacheVersion} / prompt-1 / hybrid";
             await service.Put("page", $"{c.Id}/{version}/0/{hash}", page, default);
             await db.Database.ExecuteSqlRawAsync("DELETE FROM extraction_lab WHERE kind IN ('migration','beta-source-page') AND (kind='migration' OR key LIKE '%/0/')");
             // A surviving ready marker cannot advertise a chapter with a missing page.
