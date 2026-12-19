@@ -77,6 +77,35 @@ for (const dark of [false,true]) {
     });
 }
 
+for (const stacked of [true,false]) {
+    test('connected bubbles keep separate paragraphs '+(stacked?'vertically':'horizontally'),async ({page})=>{
+        await reader(page);
+        await page.evaluate(stacked=>{
+            const canvas=document.createElement('canvas');
+            canvas.width=400; canvas.height=600;
+            const c=canvas.getContext('2d');
+            c.fillStyle='#888'; c.fillRect(0,0,400,600);
+            c.fillStyle=stacked?'white':'black';
+            const nodes=document.querySelectorAll('.sample');
+            for(let i=0;i<2;i++) {
+                const x=100+(stacked?0:112*i), y=120+(stacked?112*i:0);
+                c.beginPath(); c.ellipse(x,y,58,58,0,0,2*Math.PI); c.fill();
+                Object.assign(nodes[i].style,{left:(x-40)/4+'%',top:(y-30)/6+'%',width:'20%',height:'10%'});
+                nodes[i].firstElementChild.textContent=i?'Second line':'First line';
+            }
+            document.querySelector('img').src=canvas.toDataURL();
+        },stacked);
+        const spans=page.locator('.translation');
+        for(const width of [400,320]) {
+            await page.setViewportSize({width,height:760});
+            await expect(page.locator('.translated-layer')).toHaveCSS('width',width+'px');
+            for(let i=0;i<2;i++) await expect(spans.nth(i)).toHaveCSS('clip-path',/^polygon/);
+            const a=await spans.first().boundingBox(), b=await spans.nth(1).boundingBox();
+            expect(stacked?a.y+a.height:a.x+a.width).toBeLessThan(stacked?b.y:b.x);
+        }
+    });
+}
+
 test('mobile dialogue fits and taps advance through overlapping artwork bubbles', async ({ page }) => {
     await reader(page);
     const text = page.locator('.sample:nth-child(n+3) .translation');

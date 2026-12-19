@@ -1,5 +1,5 @@
 import { paper } from "./translation-paper.js?v=1";
-import { traceBubble, fitBubble } from "./bubble-shape.js?v=1";
+import { traceBubble, fitBubble } from "./bubble-shape.js?v=2";
 const wrapped = new WeakMap();
 export { comparePaper } from "./translation-paper.js?v=1";
 
@@ -149,6 +149,7 @@ function layout(minimumOnly = false, currentPage = current, image = currentPage?
             return;
         }
         const area = {...occupied[i]};
+        area.originalBox=box;
         let light = 0, total = 0;
         for (let y=box.y; y<box.b; y+=2)
             for (let x=box.x; x<box.r; x+=2) {

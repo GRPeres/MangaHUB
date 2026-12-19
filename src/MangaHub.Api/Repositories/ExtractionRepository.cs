@@ -9,7 +9,7 @@ namespace MangaHub.Api.Repositories;
 public sealed class ExtractionRepository(MangaHubDbContext db, IConfiguration config)
 {
     private string Root => config["MangaHub:Extraction:CachePath"] ?? config["MangaHub:MangaDexCachePath"]!;
-    public const string Version = "ocr-6";
+    public const string Version = "ocr-7";
     // Existing translated pages remain compatible across detector tuning.
     public const string TranslationCacheVersion = "ocr-4";
     public bool Enabled => config["MangaHub:Extraction:Token"]?.Length >= 32 &&

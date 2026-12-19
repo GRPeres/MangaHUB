@@ -1,6 +1,33 @@
-// Only trust a closed patch of almost pure paper. A gap into the page,
-// another OCR region, or a large concavity means the old fit is safer.
-export function traceBubble(bitmap, box, neighbors, dark) {
+// Measure cross-sections of connected paper, ignoring holes left by letters.
+// Cut only in a clear gap with three narrow slices between wider lobes.
+function findNeck(box, other, seen, width, height, x0, y0) {
+    for (const vertical of [true,false]) {
+        const start=vertical?"y":"x", stop=vertical?"b":"r", origin=vertical?y0:x0;
+        const first=box[start]<other[start]?box:other, last=first===box?other:box;
+        const a=first[stop]-origin, b=last[start]-origin;
+        if (b-a<3 || a<1 || b>=(vertical?height:width)) continue;
+        const widths=new Int32Array(vertical?height:width);
+        const cross=vertical?width:height;
+        for (let i=0;i<widths.length;i++) {
+            let lo=cross,hi=-1;
+            for (let j=0;j<cross;j++) {
+                if (seen[vertical?i*width+j:j*width+i]!==2) continue;
+                lo=Math.min(lo,j); hi=j;
+            }
+            widths[i]=Math.max(0,hi-lo+1);
+        }
+        const limit=.55*Math.min(Math.max(...widths.subarray(0,a)),Math.max(...widths.subarray(b)));
+        let best=Infinity, cut;
+        for (let i=a+1;i<b-1;i++) {
+            const span=Math.max(widths[i-1],widths[i],widths[i+1]);
+            const cost=span+Math.abs(i-(a+b)/2)/widths.length;
+            if (span>0 && span<=limit && cost<best) { best=cost; cut=i+origin; }
+        }
+        if (cut!==undefined) return {vertical,cut};
+    }
+}
+
+export function traceBubble(bitmap, box, neighbors, dark, split=null) {
     const w = box.r-box.x, h = box.b-box.y;
     const pad = Math.min(130, Math.ceil(Math.max(w,h)*.9));
     const x0 = Math.max(0,box.x-pad), y0 = Math.max(0,box.y-pad);
@@ -25,18 +52,35 @@ export function traceBubble(bitmap, box, neighbors, dark) {
     function visit(i) {
         if (seen[i]) return;
         seen[i]=1;
+        if (split && (split.vertical ? Math.floor(i/width)+y0 : i%width+x0)===split.cut) return;
         if (paper(i)) { seen[i]=2; queue[end++]=i; }
     }
     visit(seed);
+    let open=false;
     for (let k=0;k<end;k++) {
         const i=queue[k], x=i%width, y=Math.floor(i/width);
-        if (!x || !y || x===width-1 || y===height-1 || end>8*w*h) return;
+        if (end>(split?8:16)*w*h) return;
+        if (!x || !y || x===width-1 || y===height-1) { open=true; continue; }
         left[y]=Math.min(left[y],x);
         right[y]=Math.max(right[y],x+1);
         top=Math.min(top,y);
         bottom=Math.max(bottom,y+1);
         visit(i-1); visit(i+1); visit(i-width); visit(i+width);
     }
+    if (!split) {
+        for (const other of neighbors) {
+            const n=other.originalBox ?? other;
+            let connected=false;
+            for (let y=Math.max(0,n.y-y0);y<Math.min(height,n.b-y0) && !connected;y++)
+                for (let x=Math.max(0,n.x-x0);x<Math.min(width,n.r-x0);x++)
+                    if (seen[y*width+x]===2) { connected=true; break; }
+            if (!connected) continue;
+            const neck=findNeck(box,n,seen,width,height,x0,y0);
+            if (!neck) return;
+            return traceBubble(bitmap,box,neighbors,dark,neck);
+        }
+    }
+    if (open || end>8*w*h) return;
     // Bridge isolated ink only near the original lettering, not artwork.
     const bleed = Math.min(14,Math.ceil(Math.min(w,h)*.25));
     let area=0, xMin=width, xMax=0;
@@ -52,7 +96,7 @@ export function traceBubble(bitmap, box, neighbors, dark) {
     }
     if (top+y0>=box.y || bottom+y0<=box.b || end<area*.6 ||
         area<.62*(xMax-xMin)*(bottom-top)) return;
-    const bounds={x:x0+xMin,r:x0+xMax,y:y0+top,b:y0+bottom};
+    const bounds={x:x0+xMin,r:x0+xMax,y:y0+top,b:y0+bottom,originalBox:box};
     if (neighbors.some(n=>n.x<bounds.r && n.r>bounds.x && n.y<bounds.b && n.b>bounds.y)) return;
     return {bounds, rows:Array.from({length:bottom-top},(_,i)=>
         [left[top+i]-xMin,right[top+i]-xMin])};

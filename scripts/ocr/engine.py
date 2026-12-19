@@ -97,6 +97,28 @@ def read_line(model, alphabet, crop, retry):
     return text, score, True
 
 
+def split_lobes(mask, indices, boxes, labels):
+    """A neck must lie in empty space, with broad paper on both sides."""
+    for axis in (1, 0):
+        spans = mask if axis else mask.T
+        widths = spans.shape[1] - spans.argmax(1) - spans[:, ::-1].argmax(1)
+        widths[~spans.any(1)] = 0
+        order = sorted(indices, key=lambda i: boxes[i][axis])
+        end = 0
+        for k, i in enumerate(order[:-1], 1):
+            end = max(end, boxes[i][axis] + boxes[i][axis+2])
+            start = boxes[order[k]][axis]
+            if start-end < 3 or end < 1 or start >= len(widths):
+                continue
+            gap = widths[end:start]
+            # Require three consecutive narrow slices to reject ink and noise.
+            neck = np.maximum.reduce([gap[:-2], gap[1:-1], gap[2:]])
+            if neck.min() <= .55 * min(widths[:end].max(), widths[start:].max()):
+                for j in order[k:]:
+                    labels[j] += ((axis, end),)
+                return
+
+
 def bubble_ids(image, lines):
     """Find enclosed light/dark interiors. Keep ink holes and open balloons unassigned."""
     height, width = image.shape[:2]
@@ -112,6 +134,7 @@ def bubble_ids(image, lines):
         # Seal small breaks in the outline before identifying the interior.
         mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
         _, ids, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=4)
+        members = {}
         for i, ((x, y, w, h), *_) in enumerate(lines):
             if labels[i] is not None:
                 continue
@@ -128,6 +151,17 @@ def bubble_ids(image, lines):
             if (cw >= w*scale*.85 and ch >= h*scale*.85 and area >= roi.size*.9
                     and area >= cw*ch*.25 and cw*ch < min(cols*rows*.28, cols**2*.36)):
                 labels[i] = (dark, threshold, int(label))
+                members.setdefault(label, []).append(i)
+        for label, indices in members.items():
+            if len(indices) < 2:
+                continue
+            a, b, cw, ch, _ = stats[label]
+            boxes = {}
+            for i in indices:
+                x, y, w, h = lines[i][0]
+                boxes[i] = (int(x*scale)-a, int(y*scale)-b,
+                            int(np.ceil(w*scale)), int(np.ceil(h*scale)))
+            split_lobes(ids[b:b+ch, a:a+cw] == label, indices, boxes, labels)
         # The last ROI is a view and would retain the entire label image.
         del roi, ids, stats, mask
     return labels
@@ -188,6 +222,10 @@ def group(lines, rtl, interiors=None):
     # Connected lobes keep separate overlays but share a turn in the conversation.
     turns = {}
     for i, (g, owner) in enumerate(zip(groups, owners)):
+        # Stacked lobes belong to one top-to-bottom turn even if the lower
+        # paragraph starts farther right on a right-to-left page.
+        if isinstance(owner, tuple) and len(owner) == 4 and owner[3][0] == 1:
+            owner = owner[:3]
         turns.setdefault(owner if owner else i, []).append(g)
     groups = list(turns.values())
     ordered = []
@@ -322,4 +360,4 @@ class Engine:
                     if label or effect:
                         item['type'] = label or 'effect'
                     regions.append(item)
-        return dict(width=w, height=h, regions=regions, detectorVersion='ocr-6')
+        return dict(width=w, height=h, regions=regions, detectorVersion='ocr-7')

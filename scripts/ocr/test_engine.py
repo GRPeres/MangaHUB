@@ -77,6 +77,26 @@ class LabTests(unittest.TestCase):
             self.assertNotEqual(*owners)
             self.assertEqual(len(group(lines,True,owners)),2)
 
+    def test_connected_lobes_split_only_at_narrow_empty_neck(self):
+        for shade in (0,255):
+            for horizontal in (False,True):
+                for neck in (12,80):
+                    image = np.full((400,400,3),128,np.uint8)
+                    image[40:90,60:160] = shade
+                    image[98:148,60:160] = shade
+                    image[90:98,110-neck//2:110+neck//2] = shade
+                    lines = [((80,54,60,35),), ((85,99,60,35),)]
+                    if horizontal:
+                        image = image.transpose(1,0,2).copy()
+                        lines = [((54,80,35,60),), ((99,80,35,60),)]
+                    owners = bubble_ids(image,lines)
+                    self.assertNotIn(None,owners)
+                    self.assertEqual(owners[0]!=owners[1], neck==12)
+                    groups = group(lines,True,owners)
+                    self.assertEqual(len(groups),2 if neck==12 else 1)
+                    if neck==12:
+                        self.assertEqual(groups[0][0],lines[1 if horizontal else 0])
+
     def test_overlapping_line_padding_and_connected_lobes(self):
         lines = [((200,10,120,30),), ((210,27,95,30),), ((20,90,100,20),), ((180,124,100,24),)]
         groups = group(lines,True,[1,1,2,1])
