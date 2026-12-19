@@ -4,7 +4,7 @@
     @foreach (var bubble in Data.Bubbles)
     {
         var b = bubble.Bounds;
-        <button class="sample" style="@Position(b)" data-lines="@(bubble.Polygons == null ? null : System.Text.Json.JsonSerializer.Serialize(bubble.Polygons))"
+        <button class="sample" style="@Position(b)" data-vertical-angle="@bubble.VerticalAngle" data-lines="@(bubble.Polygons == null ? null : System.Text.Json.JsonSerializer.Serialize(bubble.Polygons))"
                 @onclick="()=>expanded=bubble.Text" aria-label="@bubble.Text">
             <span class="translation @(bubble.AllCaps ? "caps" : "")" dir="auto">@bubble.Text</span>
         </button>
@@ -25,7 +25,7 @@
     protected override async Task OnAfterRenderAsync(bool first)
     {
         if (!first) return;
-        module = await JS.InvokeAsync<IJSObjectReference>("import","./extraction-preview.js?v=9");
+        module = await JS.InvokeAsync<IJSObjectReference>("import","./extraction-preview.js?v=10");
         if (disposed) { await module.DisposeAsync(); return; }
         watcher = await module.InvokeAsync<IJSObjectReference>("watchReader",layer);
         if (disposed) await Stop();

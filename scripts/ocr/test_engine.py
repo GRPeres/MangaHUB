@@ -6,6 +6,16 @@ from server import Worker
 
 
 class LabTests(unittest.TestCase):
+    def test_vertical_direction_requires_decisive_recognition(self):
+        from engine import vertical_direction
+        crop = np.zeros((100, 20, 3), np.uint8)
+        with patch('engine.recognize', return_value=('Hello', .95)) as read:
+            self.assertEqual(vertical_direction(None, None, crop, '??', .4), ('Hello', .95, -90))
+            self.assertEqual(read.call_args.args[2].shape, (20, 100, 3))
+            self.assertEqual(vertical_direction(None, None, crop, 'World', .91), ('World', .91, 0))
+        with patch('engine.recognize', return_value=('?', .54)):
+            self.assertEqual(vertical_direction(None, None, crop, 'World', .94), ('World', .94, 90))
+
     def test_detector_uses_spare_portrait_pixels_within_budget(self):
         self.assertGreater(detector_size(940, 1400)[1], 960)
         for w, h in [(960,960), (1010,1070), (4000,1200), (320,500), (500,1700)]:

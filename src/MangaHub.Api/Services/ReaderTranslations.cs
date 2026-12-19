@@ -175,7 +175,8 @@ public sealed partial class ReaderTranslations(ExtractionRepository repo, MangaH
             regions.Select(r => new { r.Type, Text = string.Join(" ", r.Text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)) }))));
 
     private static ReaderBubble Bubble(LabRegion region, string text) =>
-        new(region.Bounds, text, region.Polygons, region.Text.Count(char.IsUpper) >= 4 && !region.Text.Any(char.IsLower));
+        new(region.Bounds, text, region.Polygons, region.Text.Count(char.IsUpper) >= 4 && !region.Text.Any(char.IsLower),
+            region.VerticalAngle);
 
     private async Task<ReaderTranslation?> Reposition(CachedPage cached, LabResult result, LabRegion[] regions,
         string dialogueHash, CancellationToken ct)

@@ -73,6 +73,18 @@ def recognize(model, alphabet, crop):
     return ''.join(alphabet[i] for i in indices[keep]), float(predictions.max(axis=1)[keep].mean())
 
 
+def vertical_direction(model, alphabet, crop, text, score):
+    # The normal recognizer turns tall lines counterclockwise. Try the inverse.
+    other, confidence = recognize(model, alphabet, cv2.rotate(crop, cv2.ROTATE_90_CLOCKWISE))
+    def strong(value, probability):
+        return probability >= .82 and sum(c.isalnum() for c in value) >= 3
+    if strong(other, confidence) and confidence - score >= .12:
+        return other, confidence, -90
+    if strong(text, score) and score - confidence >= .12:
+        return text, score, 90
+    return text, score, 0
+
+
 def read_line(model, alphabet, crop, retry):
     text, score = recognize(model, alphabet, crop)
     if not retry or (text.strip() and score >= .8):
@@ -283,10 +295,16 @@ class Engine:
                     raise ValueError("Too many regions")
         lines, owners = join_words(lines, bubble_ids(image,lines))
         retries = 8
+        directions = {}
         for j, (bounds, _, _, poly) in enumerate(lines):
             x,y,a,b = bounds
-            text, score, retried = read_line(self.rec, self.alphabet, image[y:y+b, x:x+a], retries > 0)
+            crop = image[y:y+b, x:x+a]
+            text, score, retried = read_line(self.rec, self.alphabet, crop, retries > 0)
             retries -= retried
+            angle = 0
+            if crop.shape[0] > crop.shape[1] * 1.5 and len(directions) < 8:
+                text, score, angle = vertical_direction(self.rec, self.alphabet, crop, text, score)
+                directions[id(poly)] = angle
             lines[j] = (bounds, text, score, poly)
         effects = {id(line) for line, owner in zip(lines, owners) if is_effect(line, owner, language, w)}
         enclosed = {id(line) for line, owner in zip(lines, owners) if owner is not None}
@@ -297,8 +315,11 @@ class Engine:
                 subset = [line for line in block if (id(line) in effects) == effect]
                 if subset:
                     item = region(len(regions)+1, subset, w, h, rtl)
+                    votes = {directions.get(id(line[3]), 0) for line in subset} - {0}
+                    if len(votes) == 1:
+                        item['verticalAngle'] = votes.pop()
                     label = non_story(item['text'], item['bounds'], any(id(line) in enclosed for line in subset))
                     if label or effect:
                         item['type'] = label or 'effect'
                     regions.append(item)
-        return dict(width=w, height=h, regions=regions, detectorVersion='ocr-5')
+        return dict(width=w, height=h, regions=regions, detectorVersion='ocr-6')

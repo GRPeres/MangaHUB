@@ -2,7 +2,7 @@ namespace MangaHub.Core.Dto;
 
 public record BetaSettings(bool Available, bool Enabled, string[] Targets, string? PreferredLanguages = null);
 public record TranslationPolicy(bool Enabled, int DailyPages, string Mode);
-public record ReaderBubble(double[] Bounds, string Text, double[][][]? Polygons = null, bool AllCaps = false);
+public record ReaderBubble(double[] Bounds, string Text, double[][][]? Polygons = null, bool AllCaps = false, int VerticalAngle = 0);
 public record ReaderTranslation(string Target, int Width, int Height, ReaderBubble[] Bubbles, bool Fallback);
 public record TranslationPageEvent(bool Generating, ReaderTranslation? Page = null, string? Error = null,
     bool Retryable = false, bool BudgetExhausted = false);
@@ -18,7 +18,7 @@ public record LabChapter(Guid Id, string Series, string Title, string Number, st
 public record LabRequest(Guid ChapterId, int PageIndex, string Mode, string Engine, string Direction = "auto");
 public record LabPage(Guid ChapterId, int PageIndex, string Hash);
 public record LabRegion(int Id, double[] Bounds, string Text, int ReadingOrder, string Type,
-    double? Confidence = null, double[][][]? Polygons = null);
+    double? Confidence = null, double[][][]? Polygons = null, int VerticalAngle = 0);
 public record LabReference(LabPage Page, LabRegion[] Regions, string Direction = "auto");
 public record LabOutput(int Width, int Height, LabRegion[] Regions, int ElapsedMs, int? PeakMiB, bool Cold,
     string? DetectorVersion = null);

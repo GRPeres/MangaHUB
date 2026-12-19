@@ -138,7 +138,7 @@ function layout(minimumOnly = false, currentPage = current, image = currentPage?
     const occupied = reader ? separate(boxes) : boxes.slice();
     boxes.forEach((box, i) => {
         const overlap = boxes.some((other,j) => j !== i && intersect(box,other));
-        const rotation = reader && !overlap ? lettering(box, bitmap) : null;
+        let rotation = reader && !overlap ? lettering(box, bitmap) : null;
         const inline = inlineAll || atEdge(box) || (reader && !overlap);
         const text = box.node.querySelector(".translation");
         if (!text) {
@@ -198,6 +198,19 @@ function layout(minimumOnly = false, currentPage = current, image = currentPage?
         text.style.inset = [(area.y-box.y)*sy,(box.r-area.r)*sx,(box.b-area.b)*sy,(area.x-box.x)*sx]
             .map(n=>n+"px").join(" ");
         text.classList.toggle("dark",dark);
+        let size = minimumOnly ? 12 : Math.min(24, Math.max(14, Math.round(current.clientWidth / 42)));
+        if (rotation?.angle === Math.PI/2 && current.lang !== 'ja') {
+            // Measure at normal reading size without allowing mid-word breaks.
+            text.style.fontSize = size + "px";
+            text.style.overflowWrap = "normal";
+            if (text.clientWidth >= 3.5 * size && text.scrollWidth <= text.clientWidth &&
+                text.scrollHeight <= text.clientHeight) {
+                rotation = null;
+            } else if (box.node.dataset.verticalAngle === "-90") {
+                rotation.angle = -Math.PI/2;
+            }
+            text.style.removeProperty("overflow-wrap");
+        }
         const mode = current.dataset.background;
         if (reader && (mode === "advanced" || mode === "adaptive")) {
             try {
@@ -211,7 +224,6 @@ function layout(minimumOnly = false, currentPage = current, image = currentPage?
         }
         if (rotation) orientReader(text, rotation, sx, sy, current.lang === 'ja');
         box.node.classList.remove("compact");
-        let size = minimumOnly ? 12 : Math.min(24, Math.max(14, Math.round(current.clientWidth / 42)));
         if (inline) {
             fitInline(text, size);
             occupied[i] = area;

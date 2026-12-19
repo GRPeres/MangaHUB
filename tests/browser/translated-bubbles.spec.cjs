@@ -100,9 +100,19 @@ test('reader uses opaque black and white backgrounds and follows text axes', asy
         getComputedStyle(node, '::before').content === 'none' &&
         getComputedStyle(node).backgroundImage === 'none'))).toBe(true);
     await expect(text.last()).toHaveCSS('rotate', '90deg');
+    await page.locator('.sample').last().evaluate(node => node.dataset.verticalAngle = '-90');
+    await page.setViewportSize({ width: 360, height: 760 });
+    await expect(text.last()).toHaveCSS('rotate', '-90deg');
+    await page.locator('.sample').last().evaluate(node => {
+        node.style.left = '70%';
+        node.style.width = '23%';
+        node.firstElementChild.textContent = 'Wait here';
+        node.dataset.lines = JSON.stringify([[[.7,.04],[.93,.04],[.93,.36],[.7,.36]]]);
+    });
     await expect(page.locator('.compact')).toHaveCount(0);
     await page.setViewportSize({ width: 320, height: 760 });
     await expect(page.locator('.translated-layer')).toHaveCSS('height', '480px');
+    await expect(text.last()).toHaveCSS('rotate', 'none');
 });
 
 test('ink and tinted paper never bleed through the translated box', async ({ page }) => {
