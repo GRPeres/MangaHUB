@@ -34,8 +34,10 @@ at a time, releasing the reader lock between pages. It sends the untranslated
 pages together. A group closes at chapter end, the remaining page allowance,
 48 dialogue pages, 240 regions or 32,000 source characters, whichever comes
 first (the page crossing a threshold stays intact). Image mode groups at most
-three pages. Hybrid sends the least confident page, even for clear OCR, and up
-to two additional uncertain pages. Selected images are resized to fit 1280 by
+three pages. Hybrid starts a new group before the fourth uncertain page.
+It selects all uncertain pages (uncertain regions, missing confidence or a score
+below 80%) and includes the lowest-confidence page if space remains. A clear
+group still gets one representative image. Selected images are resized to fit 1280 by
 1800, stripped of metadata and sent as JPEG, up to 8 MiB combined. Unsupported
 images are omitted. Text mode sends no images.
 

@@ -36,17 +36,20 @@ public sealed partial class ReaderTranslations
         var page = await ProcessPage(job.User, visit, index, ct, upgradeOnly: upgradeOnly, collect: job);
         if (page == null && pending.Count == count) return false;
         if (page != null) job.Remember(index, page);
-        if (pending.Count == 0) return true;
-        var remaining = (await Policy(ct)).DailyPages - await Used(Day + "/", ct);
-        // Bound OCR text, possible output and image memory independently of chapter length.
-        if (!last && pending.Count < Math.Min(remaining, visit.Mode == "image" ? 3 : 48)
-            && pending.Sum(p => p.Input.Regions.Length) < 240
-            && pending.Sum(p => p.Input.Regions.Sum(r => r.Text.Length)) < 32000) return true;
-        if (remaining <= 0) return false;
-        var group = pending.Take(remaining).OrderBy(p => p.Input.Page.PageIndex).ToArray();
-        var complete = group.Length == pending.Count;
-        pending.Clear();
-        return await TranslateGroup(job, visit, group, ct) && complete;
+        while (pending.Count > 0)
+        {
+            var remaining = (await Policy(ct)).DailyPages - await Used(Day + "/", ct);
+            if (remaining <= 0) return false;
+            var length = LabTranslator.VisualBatchLength(pending.Select(p => p.Input), visit.Mode);
+            // Keep the first page of the next visual batch queued, even on the final OCR step.
+            if (!last && length == pending.Count && pending.Count < Math.Min(remaining, 48)
+                && pending.Sum(p => p.Input.Regions.Length) < 240
+                && pending.Sum(p => p.Input.Regions.Sum(r => r.Text.Length)) < 32000) return true;
+            var group = pending.Take(Math.Min(length, remaining)).OrderBy(p => p.Input.Page.PageIndex).ToArray();
+            pending.RemoveRange(0, group.Length);
+            if (!await TranslateGroup(job, visit, group, ct)) return false;
+        }
+        return true;
     }
 
     private async Task<bool> StillEligible(TranslationTask job, Visit visit, PendingPage item, CancellationToken ct)

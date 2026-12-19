@@ -11,13 +11,28 @@ public sealed partial class LabTranslator
     public sealed record ChapterReply(Dictionary<int, TranslatedLine[]> Pages, Term[] Glossary);
     internal sealed record Attempt(ChapterReply Reply, int? Input, int? Output, bool TextFallback);
 
+    private const int ImageLimit = 3;
+
+    // Keep clear pages together, splitting just before the next required image.
+    public static int VisualBatchLength(IEnumerable<ChapterPage> pages, string mode)
+    {
+        int count = 0, images = 0;
+        foreach (var page in pages)
+        {
+            if (IncludeImage(mode, page.Regions) && ++images > ImageLimit) break;
+            count++;
+        }
+        return count;
+    }
+
     public static IEnumerable<ChapterPage> ImageCandidates(IEnumerable<ChapterPage> pages, string mode)
     {
         if (mode == "text") return [];
         if (mode == "image") return pages;
-        return pages.OrderBy(p => p.Regions.Min(r => r.Confidence ?? 0))
-            .ThenByDescending(p => p.Regions.Count(r => r.Type == "dialogue"))
-            .Where((p,i) => i == 0 || IncludeImage("hybrid", p.Regions)).Take(3);
+        var ranked = pages.OrderBy(p => p.Regions.Min(r => r.Confidence ?? 0))
+            .ThenByDescending(p => p.Regions.Count(r => r.Type == "dialogue")).ToArray();
+        return ranked.Where(p => IncludeImage("hybrid", p.Regions))
+            .Union(ranked.Take(1)).Take(ImageLimit);
     }
 
     private static byte[] Preview(byte[] bytes, string mime)

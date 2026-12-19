@@ -32,6 +32,35 @@ public sealed class ReaderTranslationIntegrationTests
     }
 
     [Fact]
+    public void HybridSplitsBeforeFourthRequiredImageWithoutDroppingOrReorderingPages()
+    {
+        LabTranslator.ChapterPage Page(int i, double? score, string kind = "dialogue") =>
+            new(new(Guid.NewGuid(), i, "test"), [new(1, [0,0,1,1], "Hello", 1, kind, score)]);
+        var difficult = Enumerable.Range(0,24).Select(i => Page(i,.4)).ToArray();
+        var mixed = Enumerable.Range(0,24).Select(i => Page(i, i%2 == 0 ? .93 : .5)).ToArray();
+        foreach (var chapter in new[] { difficult, mixed })
+        {
+            var selected = new List<int>();
+            var start = 0;
+            while (start < chapter.Length)
+            {
+                var length = LabTranslator.VisualBatchLength(chapter.Skip(start), "hybrid");
+                var group = chapter[start..(start+length)];
+                var images = LabTranslator.ImageCandidates(group, "hybrid").ToArray();
+                Assert.Equal(3, images.Length);
+                selected.AddRange(images.Select(p => p.Page.PageIndex));
+                start += length;
+            }
+            Assert.Equal(chapter.Where(p => p.Regions[0].Confidence < .8).Select(p => p.Page.PageIndex), selected);
+        }
+        var uncertain = new[] { Page(0,.81), Page(1,.98,"uncertain"), Page(2,null), Page(3,.75), Page(4,.9) };
+        Assert.Equal(5, LabTranslator.VisualBatchLength(uncertain, "hybrid"));
+        Assert.Equal([1,2,3], LabTranslator.ImageCandidates(uncertain,"hybrid").Select(p => p.Page.PageIndex).Order());
+        Assert.Equal(24, LabTranslator.VisualBatchLength(difficult, "text"));
+        Assert.Equal(3, LabTranslator.VisualBatchLength(difficult, "image"));
+    }
+
+    [Fact]
     public void ChapterValidatorIsolatesBadPagesAndUnsubstantiatedTerms()
     {
         var pages = Enumerable.Range(0,3).Select(i => new LabTranslator.ChapterPage(
@@ -474,6 +503,38 @@ public sealed class ReaderTranslationIntegrationTests
             Assert.Equal("Oi de novo!", Assert.Single((await service.Cached(a.Id,session,saver.Id,default))![1].Bubbles).Text);
             Assert.Single(await service.ReadyChapters(a.Id,default));
             Assert.Single(await repo.List<LabTranslator.Term[]>("beta-glossary","foo/en/pt-BR/",default));
+
+            // The last page forces a split. Both groups must be saved before publishing.
+            using (var zip = ZipFile.Open(active, ZipArchiveMode.Update))
+                foreach (var name in new[] { "03.jpg", "04.jpg" })
+                {
+                    using var stream = zip.CreateEntry(name).Open();
+                    stream.Write(jpeg);
+                }
+            saver.PageCount = 4;
+            saver.FileHash = "four-pages";
+            await db.SaveChangesAsync();
+            await service.Put("policy", "current", new TranslationPolicy(true, used+6, "hybrid"), default);
+            for (int i = 0; i < 4; i++)
+            {
+                var p = (await repo.Read(saver.Id,i,default,reader:true)).Page;
+                var faint = newer with { Page = p, Output = newer.Output with {
+                    Regions = [newer.Output.Regions[0] with { Confidence = .5 }] } };
+                await repo.Put("result", ExtractionRepository.ResultKey(p) + "auto/small", faint, default);
+            }
+            local.Requests.Clear();
+            local.Responses.Enqueue("""
+                {"lines":[{"page":0,"id":1,"translation":"First"},{"page":1,"id":1,"translation":"Second"},
+                {"page":2,"id":1,"translation":"Third"}]}
+                """);
+            local.Responses.Enqueue("""{"lines":[{"page":3,"id":1,"translation":"Fourth"}]}""");
+            for (var i = 0; i < 4; i++) Assert.Equal(i < 3, await service.WarmPage(job,i,default));
+            Assert.Equal(2, local.Requests.Count);
+            Assert.Equal([3,1], local.Requests.Select(r => Parts(r).EnumerateArray().Count(
+                part => part.GetProperty("type").GetString() == "input_image")));
+            Assert.Contains("Third", Parts(local.Requests[1])[0].GetProperty("text").GetString());
+            Assert.Equal(used+6, (await service.Dashboard(default)).Used);
+            Assert.Single(await service.ReadyChapters(a.Id,default));
             await service.Put("policy", "current", new TranslationPolicy(false, 50, "text"), default);
             Assert.Null(await service.Page(a.Id, first, c.Id, 0, default));
         }
