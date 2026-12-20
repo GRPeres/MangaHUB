@@ -42,7 +42,9 @@ public sealed partial class ReaderTranslations
             if (remaining <= 0) return false;
             var length = LabTranslator.VisualBatchLength(pending.Select(p => p.Input), visit.Mode);
             // Keep the first page of the next visual batch queued, even on the final OCR step.
-            if (!last && length == pending.Count && pending.Count < Math.Min(remaining, 48)
+            // Deliver the opening pages quickly, then keep the larger batches for context.
+            var opening = !upgradeOnly && job.Priority == TranslationPriority.Reading && pending[0].Input.Page.PageIndex < 4;
+            if (!last && length == pending.Count && pending.Count < Math.Min(remaining, opening ? 4 : 48)
                 && pending.Sum(p => p.Input.Regions.Length) < 240
                 && pending.Sum(p => p.Input.Regions.Sum(r => r.Text.Length)) < 32000) return true;
             var group = pending.Take(Math.Min(length, remaining)).OrderBy(p => p.Input.Page.PageIndex).ToArray();

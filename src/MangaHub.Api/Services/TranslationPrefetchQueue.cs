@@ -37,6 +37,12 @@ public sealed class TranslationPrefetchQueue(IServiceScopeFactory scopes, ILogge
     private readonly HashSet<(Guid, Guid, bool)> pending = [];
     private readonly SemaphoreSlim signal = new(0);
     private long sequence;
+    private readonly HashSet<(Guid User, Guid Chapter)> translating = [];
+
+    internal Guid[] InProgress(Guid user)
+    {
+        lock (queue) return translating.Where(t => t.User == user).Select(t => t.Chapter).ToArray();
+    }
 
     public bool Enqueue(TranslationTask job)
     {
@@ -91,8 +97,18 @@ public sealed class TranslationPrefetchQueue(IServiceScopeFactory scopes, ILogge
             }
             lock (queue)
             {
-                if (again) Schedule(work.job, work.index + 1, priority.Order);
-                else pending.Remove((work.job.User, work.job.Chapter, work.job.Session != null));
+                var job = work.job;
+                if (again)
+                {
+                    if (job.Session == null && job.UpgradePages == null && job.Priority != TranslationPriority.Planned)
+                        translating.Add((job.User, job.Chapter));
+                    Schedule(job, work.index + 1, priority.Order);
+                }
+                else
+                {
+                    if (job.Session == null) translating.Remove((job.User, job.Chapter));
+                    pending.Remove((job.User, job.Chapter, job.Session != null));
+                }
             }
         }
     }
@@ -185,11 +201,48 @@ public sealed partial class ReaderTranslations
     private Task<HashSet<string>> CompleteVersions(IEnumerable<Ready> items, CancellationToken ct) =>
         repo.CompleteSources(items.DistinctBy(PagePrefix).ToDictionary(PagePrefix, item => item.Pages), ct);
 
-    public async Task<Dictionary<Guid, decimal>> ReadyChapters(Guid user, CancellationToken ct)
+    // Only the shelf may include work in progress. Release notifications and coverage
+    // checks must continue to require a complete, validated translation.
+    public async Task<Dictionary<Guid, decimal>> ShelfChapters(Guid user, CancellationToken ct)
     {
         if (!Configured) return [];
         var settings = await Settings(user, ct);
         if (!settings.Available || !settings.Enabled) return [];
+        var result = await ReadyChapters(user, settings, ct);
+        var active = prefetch?.InProgress(user) ?? [];
+        var visits = db.Database.SqlQuery<Guid>($"""
+            SELECT (data::json->>'Chapter')::uuid AS "Value" FROM extraction_lab
+            WHERE kind='beta-visit' AND starts_with(key,{user + "/"})
+            """);
+        var rows = await (from s in db.UserMangaEntries
+                          join c in db.Chapters on s.MangaEntry!.MangaDexId equals c.Series!.ExternalId
+                          where s.UserId == user && (s.ReadingStatus == "reading" || s.ReadingStatus == "paused")
+                              && c.Series!.Source == "mangadex-cache" && c.PageCount > 0
+                              && (active.Contains(c.Id) || (!s.IsRead && s.CurrentChapter == c.ChapterNumber
+                                  && s.CurrentChapterLanguage == c.Language && visits.Contains(c.Id)))
+                          select new { s.MangaEntryId, s.CurrentChapter, s.IsRead, c.ChapterNumber, c.Language })
+                          .ToListAsync(ct);
+        foreach (var row in rows)
+        {
+            if (ExtractionRepository.Engines(row.Language.ToLowerInvariant()).Length == 0 ||
+                RemoteMaintenanceService.ParseChapterNumber(row.ChapterNumber) is not { } number ||
+                !ChapterNumberComparer.TryCompareNumericParts(row.ChapterNumber,row.CurrentChapter,out var comparison) ||
+                comparison < 0 || comparison == 0 && row.IsRead ||
+                ReaderService.IsChapterJump(row.CurrentChapter,row.ChapterNumber)) continue;
+            result[row.MangaEntryId] = Math.Max(result.GetValueOrDefault(row.MangaEntryId), number);
+        }
+        return result;
+    }
+
+    public async Task<Dictionary<Guid, decimal>> ReadyChapters(Guid user, CancellationToken ct)
+    {
+        if (!Configured) return [];
+        var settings = await Settings(user, ct);
+        return settings.Available && settings.Enabled ? await ReadyChapters(user, settings, ct) : [];
+    }
+
+    private async Task<Dictionary<Guid, decimal>> ReadyChapters(Guid user, BetaSettings settings, CancellationToken ct)
+    {
         var policy = await Policy(ct);
         var ready = (await All<Ready>("source-ready", user + "/", ct))
             .Where(x => settings.Targets.Contains(x.Target) && ExtractionRepository.Engines(x.Source).FirstOrDefault() is { } engine

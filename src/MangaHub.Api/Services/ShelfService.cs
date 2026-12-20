@@ -22,7 +22,7 @@ public sealed class ShelfService(
     private async Task<Dictionary<Guid, decimal>?> Ready(MangaUser? user, CancellationToken ct)
     {
         if (translations == null || user == null || !CurrentUserService.IsAdmin(user)) return null;
-        try { return await translations.ReadyChapters(user.Id, ct); }
+        try { return await translations.ShelfChapters(user.Id, ct); }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
             logger?.LogWarning(ex, "Translation cache unavailable for Shelf.");

@@ -59,7 +59,8 @@ public sealed partial class ReaderTranslations(ExtractionRepository repo, MangaH
     private static string SourceKey(string manga, string chapter, int pages) =>
         $"{manga.ToLowerInvariant()}/{chapter.ToLowerInvariant()}/{pages}/";
     private static string VisitKey(Guid user, Guid session) => $"{user}/{session}";
-    public async Task<ReaderLaunchResponse> Attach(Guid user, ReaderLaunchResponse launch, string[] targets, CancellationToken ct)
+    public async Task<ReaderLaunchResponse> Attach(Guid user, ReaderLaunchResponse launch, string[] targets, CancellationToken ct,
+        Guid? warmEntry = null)
     {
         var session = Guid.NewGuid();
         var visit = await Describe(launch.CachedChapterId, VisitKey(user, session), targets, ct);
@@ -67,6 +68,8 @@ public sealed partial class ReaderTranslations(ExtractionRepository repo, MangaH
             throw new InvalidOperationException("Translation is unavailable for the previous chapter.");
         if (visit == null) return launch;
         await Put("visit", visit.Key, visit, ct);
+        if (warmEntry is Guid entry)
+            prefetch?.Enqueue(new(user, entry, visit.Chapter, TranslationPriority.Reading));
         return launch with { ReaderUrl = launch.ReaderUrl + $"&translation={session}&target={visit.Target}" };
     }
 
@@ -112,14 +115,15 @@ public sealed partial class ReaderTranslations(ExtractionRepository repo, MangaH
         return visit;
     }
 
-    public async Task<Dictionary<int, ReaderTranslation>?> Cached(Guid user, Guid session, Guid chapter, CancellationToken ct, int start = 0)
+    public async Task<Dictionary<int, ReaderTranslation>?> Cached(Guid user, Guid session, Guid chapter, CancellationToken ct, int start = 0,
+        bool? opening = null)
     {
         var visit = await ActiveVisit(user, session, chapter, ct);
         if (visit == null) return null;
         var settings = await Settings(user, ct);
         if (!settings.Available || !settings.Enabled || !settings.Targets.Contains(visit.Target)
             || (await Policy(ct)).Mode != visit.Mode) return null;
-        var snapshot = await repo.CachedPages(chapter, visit.Version, ct);
+        var snapshot = await repo.CachedPages(chapter, visit.Version, ct, start, opening);
         if (snapshot is not { } cache || cache.Source.Pages != visit.Pages
             || !cache.Source.Language.Equals(visit.Source, StringComparison.OrdinalIgnoreCase)) return null;
         var pages = new Dictionary<int, ReaderTranslation>();

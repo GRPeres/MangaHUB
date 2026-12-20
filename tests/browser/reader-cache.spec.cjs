@@ -40,6 +40,42 @@ test('translation font switches in place and persists across reloads', async ({ 
     await expect(page.locator('.translated-layer')).toHaveAttribute('data-background','classic');
 });
 
+test('opening dialogue renders while the remaining cached pages are still loading', async ({page}) => {
+    const image = await (await page.request.get('/icon-512.v2.png')).body();
+    await page.route('**/api/read/**', route => route.fulfill({ contentType: 'image/png', body: image }));
+    let release;
+    const pending = new Promise(resolve => release = resolve);
+    const requests = [];
+    await page.route('**/api/admin/reader-translations/**', async route => {
+        const opening = new URL(route.request().url()).searchParams.get('opening');
+        requests.push(opening);
+        if (opening === 'False') await pending;
+        const indices = opening === 'True' ? [0,1,2,3] : [4,5,6,7,8];
+        return route.fulfill({ json: Object.fromEntries(indices.map(i => [i, translation(i)])) });
+    });
+    await page.goto('/reader/' + chapter + '/9?translation=' + session + '&target=en');
+    try {
+        await expect(page.locator('.translation')).toHaveText('Dialogue 0');
+        await expect.poll(() => requests).toEqual(['True','False']);
+    } finally { release(); }
+});
+
+test('finishing a completed series returns directly to the shelf', async ({page}) => {
+    const image = await (await page.request.get('/icon-512.v2.png')).body();
+    await page.route('**/api/read/**', route => route.fulfill({ contentType:'image/png', body:image }));
+    await page.route('**/api/manga/**', route => {
+        const path = new URL(route.request().url()).pathname;
+        if (path.includes('current-chapter-read')) return route.fulfill({json:true});
+        if (path.endsWith('/prepare') || path.includes('/jobs/'))
+            return route.fulfill({json:{jobId:session,isComplete:true,isSeriesComplete:true,progress:100}});
+        if (path.includes('languages')) return route.fulfill({json:{languages:['en']}});
+        return route.fallback();
+    });
+    await page.goto('/reader/' + chapter + '/1?entryId=' + session + '&source=mangadex&language=en&chapter=58');
+    await page.locator('.reader-page-hit-area-next').tap();
+    await expect(page).toHaveURL(/\/library/);
+});
+
 for (const complete of [true, false]) {
     test('reader bulk cache ' + (complete ? 'fully ready' : 'preloads only missing pages'), async ({ page }) => {
         const requests = [];

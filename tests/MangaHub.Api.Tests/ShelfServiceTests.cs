@@ -8,6 +8,35 @@ namespace MangaHub.Api.Tests;
 public sealed class ShelfServiceTests
 {
     [Fact]
+    public async Task UnfinishedTranslatedChapterStaysInUpdatesUntilRead()
+    {
+        await using var db = TestDb.Create();
+        var user = new MangaUser { Username = "reader", PasswordHash = "hash", PreferredLanguage = "en" };
+        var manga = new MangaEntry { Title = "Translated", MangaDexId = "translated-id" };
+        var entry = new UserMangaEntry { UserId = user.Id, MangaEntry = manga, ReadingStatus = "reading",
+            CurrentChapter = "58", CurrentChapterLanguage = "es", IsRead = false };
+        db.Users.Add(user);
+        db.UserMangaEntries.Add(entry);
+        await db.SaveChangesAsync();
+        var shelf = new ShelfRepository(db);
+        async Task Check(decimal number, int expected)
+        {
+            var visible = new Dictionary<Guid, decimal> { [manga.Id] = number };
+            var summary = await shelf.GetSectionSummaryAsync(user.Id, ["en"], DateTimeOffset.MinValue, default, visible);
+            var updates = await shelf.ListEntriesAsync(user.Id, null, "updates", ["en"], DateTimeOffset.MinValue,
+                0, 6, default, visible);
+            Assert.Equal(expected, summary.Updates);
+            Assert.Equal(expected, updates.Count);
+        }
+        await Check(57, 0);
+        await Check(58, 1);
+        entry.IsRead = true;
+        await db.SaveChangesAsync();
+        await Check(58, 0);
+        await Check(59, 1);
+    }
+
+    [Fact]
     public async Task ExternalCheckInCountsWholeChapterProgressWithoutInferringSubchapters()
     {
         await using var db = TestDb.Create();

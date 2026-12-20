@@ -268,6 +268,11 @@ public sealed class ReaderTranslationIntegrationTests
             Assert.NotNull(automatic.Launch);
             Assert.Equal(c.Id, automatic.Launch.CachedChapterId);
             var first = Guid.Parse(automatic.Launch.ReaderUrl.Split("&translation=")[1].Split('&')[0]);
+            var resume = await service.ShelfChapters(a.Id, default);
+            Assert.Equal(1m, resume[manga.Id]);
+            Assert.Empty(await service.ReadyChapters(a.Id, default));
+            Assert.Equal(1, (await new ShelfRepository(db).GetSectionSummaryAsync(a.Id, ["pt-br"],
+                DateTimeOffset.MinValue, default, resume)).Updates);
             Assert.Null(await service.Page(b.Id, first, c.Id, 0, default));
             Assert.Null(await service.Cached(b.Id, first, c.Id, default));
             var partial = await service.Cached(a.Id, first, c.Id, default);

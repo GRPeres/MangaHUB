@@ -147,15 +147,18 @@ public sealed class ExtractionRepository(MangaHubDbContext db, IConfiguration co
             """).ToListAsync(ct)).ToArray();
 
     internal async Task<(Source Source, List<StoredPage> Pages, Dictionary<int, string> Hashes)?> CachedPages(
-        Guid chapter, string version, CancellationToken ct)
+        Guid chapter, string version, CancellationToken ct, int start = 0, bool? opening = null)
     {
         var source = await Sources(chapter).SingleOrDefaultAsync(ct);
         if (source == null || Find(source, reader: true) is not { } file) return null;
         var prefix = $"{source.Series.ToLowerInvariant()}/{source.SourceId.ToLowerInvariant()}/{source.Pages}/{version}/";
+        var first = Math.Clamp(start, 0, Math.Max(0,source.Pages - 4));
+        var segment = opening is null ? 0 : opening.Value ? 1 : 2;
         var rows = await db.Database.SqlQuery<StoredPage>($"""
             SELECT p.idx AS "Index", e.data AS "Data"
             FROM generate_series(0, {source.Pages} - 1) AS p(idx)
             JOIN extraction_lab e ON e.kind='beta-source-page' AND e.key = {prefix} || p.idx || '/'
+            WHERE {segment} = 0 OR (p.idx BETWEEN {first} AND {first+3}) = ({segment} = 1)
             """).ToListAsync(ct);
         if (rows.Count == 0) return (source, rows, []);
         var hashes = await MangaHub.Infrastructure.Local.CbzArchiveReader.PageHashesAsync(

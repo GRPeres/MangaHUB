@@ -38,9 +38,9 @@ public sealed class ReaderTranslationsController(CurrentUserService users, Reade
     }
 
     [HttpGet("{session:guid}/{chapter:guid}/cached")]
-    public async Task<IActionResult> Cached(Guid session, Guid chapter, CancellationToken ct, int start = 0)
+    public async Task<IActionResult> Cached(Guid session, Guid chapter, CancellationToken ct, int start = 0, bool? opening = null)
     {
-        var pages = await beta.Cached(account, session, chapter, ct, start);
+        var pages = await beta.Cached(account, session, chapter, ct, start, opening);
         return pages == null ? NotFound() : Ok(pages);
     }
 

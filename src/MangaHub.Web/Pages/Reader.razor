@@ -273,21 +273,13 @@
         {
             if (!cacheLoaded)
             {
-                try
-                {
-                    var cached = await TranslationApi.GetAsync<Dictionary<int,MangaHub.Core.Dto.ReaderTranslation>>(
-                        page > 0 ? $"{root}/cached?start={page}" : $"{root}/cached", ct);
-                    if (ct.IsCancellationRequested) return;
-                    if (cached != null)
-                        foreach (var (index, data) in cached) translations[index] = data;
-                }
-                catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or IOException or System.Text.Json.JsonException)
-                {
-                    if (ct.IsCancellationRequested) return;
-                    // A failed bulk read can still fall back to individual cached pages.
-                }
+                var start = page;
+                var split = PageCount > 8;
+                await LoadCachedAsync(root, start, split ? true : null, ct);
+                if (ct.IsCancellationRequested) return;
                 cacheLoaded = true;
                 await InvokeAsync(StateHasChanged);
+                if (split) _ = LoadCachedAsync(root, start, false, ct);
             }
             while (!ct.IsCancellationRequested && !original && NextTranslationPage() is int index)
             {
@@ -320,6 +312,28 @@
             }
         }
     }
+    private async Task LoadCachedAsync(string root, int start, bool? opening, CancellationToken ct)
+    {
+        var url = opening.HasValue ? $"{root}/cached?start={start}&opening={opening.Value}"
+            : start > 0 ? $"{root}/cached?start={start}" : $"{root}/cached";
+        try
+        {
+            var cached = await TranslationApi.GetAsync<Dictionary<int,MangaHub.Core.Dto.ReaderTranslation>>(url, ct);
+            if (ct.IsCancellationRequested || disposed || cached == null) return;
+            foreach (var (index, data) in cached)
+            {
+                translations.TryAdd(index, data);
+                translationErrors.Remove(index);
+                retryWhenVisible.Remove(index);
+            }
+            if (opening == false) await InvokeAsync(StateHasChanged);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or IOException or System.Text.Json.JsonException)
+        {
+            // Individual page requests remain available if a bulk read fails.
+        }
+    }
+
     private async Task<MangaHub.Core.Dto.TranslationPageEvent> RequestTranslation(string root, int index, bool retry, CancellationToken ct)
     {
         MangaHub.Core.Dto.TranslationPageEvent? result = null;
@@ -478,6 +492,12 @@
             await JS.InvokeVoidAsync("mangaHubReader.scrollVerticalPage", pageFrame, page);
         }
 
+        if (CanPrepareAdjacentChapter && EntryId is Guid entry && prefetchedChapterId != ChapterId)
+        {
+            prefetchedChapterId = ChapterId;
+            _ = PrefetchNextAsync(entry, ChapterId);
+        }
+
         if (IsMangaDexReader && EntryId is not null && loadedLanguageEntryId != EntryId)
         {
             loadedLanguageEntryId = EntryId;
@@ -485,17 +505,15 @@
             await InvokeAsync(StateHasChanged);
         }
 
-        if (!CanPrepareAdjacentChapter || EntryId is null || prefetchedChapterId == ChapterId)
-        {
-            return;
-        }
+    }
 
-        prefetchedChapterId = ChapterId;
+    private async Task PrefetchNextAsync(Guid entry, Guid chapter)
+    {
         try
         {
-            await MangaApi.PrefetchNextMangaDexChapterAsync(EntryId.Value, ChapterId, AdjacentLanguagePreferences(), ActiveImageQuality);
+            await MangaApi.PrefetchNextMangaDexChapterAsync(entry, chapter, AdjacentLanguagePreferences(), ActiveImageQuality);
         }
-        catch (HttpRequestException)
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
         {
             // The reader stays usable; moving to the next chapter will retry the normal preparation path.
         }
@@ -641,6 +659,7 @@
                 if (next && completedPreparation?.IsSeriesComplete == true)
                 {
                     Messages.Success("You've read every available chapter. This manga is marked done on your shelf.", "Series complete");
+                    BackToShelf();
                     return;
                 }
 

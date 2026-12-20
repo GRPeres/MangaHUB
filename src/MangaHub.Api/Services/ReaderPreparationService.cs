@@ -238,7 +238,8 @@ public sealed class ReaderPreparationService(
                     source,true,allowChapterJump,CancellationToken.None,progress,requestedChapter:requestedChapter,
                     imageQuality:imageQuality,nativeOnly:true);
                 if (launch == null) throw;
-                launch = await beta!.Attach(userId,launch,settings.Targets,CancellationToken.None);
+                launch = await beta!.Attach(userId,launch,settings.Targets,CancellationToken.None,
+                    beforeCachedChapterId == null ? entryId : null);
             }
 
             if (launch is null)
