@@ -12,6 +12,7 @@ for (const width of [375, 1366]) {
                 totalMs:12000, stages:{OCR:3000,Provider:9000},
                 calls:[{pages:15,imageBytes:2048,inputTokens:700,outputTokens:500,ms:9000,received:true}]
             }];
+            timings.push({...timings[0],title:'Another series',finished:'2026-02-04T12:00:00Z',totalMs:16000});
             return route.fulfill({ json: { policy, used: 42, groups: [], reports: [], timings } });
         });
         await page.goto(width === 375 ? '/admin/translation-beta' : '/admin/settings');
@@ -23,8 +24,22 @@ for (const width of [375, 1366]) {
         expect(policy).toEqual({ enabled: true, dailyPages: 500, mode: 'hybrid' });
         await page.getByText('Translation performance',{exact:true}).click();
         await page.locator('summary').filter({hasText:'Long series'}).click();
-        await expect(page.getByText(/Tokens in: 700/)).toBeVisible();
-        await expect(page.getByText('Provider',{exact:true})).toBeVisible();
+        const expanded = page.locator('details[open]');
+        await expect(expanded.getByText(/Tokens in: 700/)).toBeVisible();
+        await expect(expanded.getByText('Provider',{exact:true})).toBeVisible();
+        await expect(page.getByText(/2 successful/)).toBeVisible();
+        const date = page.getByText('All 14 days',{exact:true}).first();
+        await date.evaluate(el => el.scrollIntoView({block:'center',behavior:'instant'}));
+        await date.click();
+        const option = page.getByRole('option',{name:'2026-02-04'});
+        await expect(option).toBeVisible();
+        await option.evaluate(async el => {
+            const menu = el.closest('.mud-popover');
+            if (menu) await Promise.allSettled(menu.getAnimations({subtree:true}).map(a=>a.finished));
+        });
+        await option.click();
+        await expect(page.getByText(/1 successful/)).toContainText('16.00 s');
+        await expect(page.locator('summary').filter({hasText:'Long series'})).toHaveCount(0);
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     });
 }

@@ -1,20 +1,30 @@
 @using MangaHub.Core.Dto
 @if (Samples.Length == 0)
 {
-    <MudText>No translation timings since the API started.</MudText>
+    <MudText>No translation timings in the last 14 days.</MudText>
 }
 else
 {
     var paths = Samples.Select(s => s.Path).Distinct().Order().ToArray();
     var selected = paths.Contains(path) ? path : paths[0];
-    var rows = Samples.Where(s => s.Path == selected).ToArray();
+    var pathRows = Samples.Where(s => s.Path == selected).ToArray();
+    var dates = pathRows.Select(Day).Distinct().OrderDescending().ToArray();
+    var date = dates.Contains(day) ? day : AllDays;
+    var rows = date == AllDays ? pathRows : pathRows.Where(s => Day(s) == date).ToArray();
     var times = rows.Where(s => s.Outcome is "Completed" or "Loaded").Select(s => s.TotalMs).Order().ToArray();
     <MudStack Spacing="2">
-        <MudText Typo="Typo.caption">Server time · Last 100 samples across all paths · Resets on API restart</MudText>
+        <MudText Typo="Typo.caption">Server time · Last 14 days · @rows.Length samples</MudText>
         <MudSelect T="string" Label="Translation path" Dense Value="@selected" ValueChanged="SelectPath" Variant="Variant.Outlined">
             @foreach (var option in paths)
             {
                 <MudSelectItem T="string" Value="@option">@option (@Samples.Count(s => s.Path == option))</MudSelectItem>
+            }
+        </MudSelect>
+        <MudSelect T="string" Label="Local date" Dense Value="@date" ValueChanged="SelectDay" Variant="Variant.Outlined">
+            <MudSelectItem T="string" Value="@AllDays">@AllDays</MudSelectItem>
+            @foreach (var option in dates)
+            {
+                <MudSelectItem T="string" Value="@option">@option</MudSelectItem>
             }
         </MudSelect>
         @if (times.Length > 0)
@@ -63,7 +73,11 @@ else
 @code {
     [Parameter] public TranslationTiming[] Samples { get; set; } = [];
     private string path = "Reading";
+    private const string AllDays = "All 14 days";
+    private string day = AllDays;
+    private static string Day(TranslationTiming sample) => sample.Finished.ToLocalTime().ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
     private int limit = 10;
-    private void SelectPath(string value) { path = value; limit = 10; }
+    private void SelectPath(string value) { path = value; SelectDay(AllDays); }
+    private void SelectDay(string value) { day = value; limit = 10; }
     private static string Duration(double ms) => ms >= 1000 ? $"{ms/1000:0.00} s" : $"{ms:0.#} ms";
 }

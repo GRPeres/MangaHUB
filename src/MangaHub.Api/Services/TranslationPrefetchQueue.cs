@@ -83,8 +83,9 @@ public sealed class TranslationPrefetchQueue(IServiceScopeFactory scopes, ILogge
                 if (!again && work.job.Trace is { } trace)
                 {
                     if (trace.Pages > 0 || work.index > 0)
-                        trace.Finish(work.job.Published != null || work.job.UpgradePages?.Length == work.index+1
-                            ? "Completed" : "Stopped");
+                        await scope.ServiceProvider.GetRequiredService<ExtractionRepository>().SaveTiming(
+                            trace.Finish(work.job.Published != null || work.job.UpgradePages?.Length == work.index+1
+                                ? "Completed" : "Stopped"));
                     work.job.Trace = null;
                 }
                 if (work.job.Published != null)
@@ -105,7 +106,11 @@ public sealed class TranslationPrefetchQueue(IServiceScopeFactory scopes, ILogge
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { return; }
             catch (Exception ex)
             {
-                work.job.Trace?.Finish("Failed");
+                if (work.job.Trace is { } failed)
+                {
+                    using var scope = scopes.CreateScope();
+                    await scope.ServiceProvider.GetRequiredService<ExtractionRepository>().SaveTiming(failed.Finish("Failed"));
+                }
                 log.LogWarning(ex, "Translation prefetch stopped at chapter {Chapter}, page {Page}", work.job.Chapter, work.index + 1);
             }
             lock (queue)

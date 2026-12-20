@@ -87,6 +87,7 @@ builder.Services.AddScoped<AdminOperationsService>();
 builder.Services.AddScoped<ExtractionRepository>();
 builder.Services.AddSingleton<ExtractionWorker>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<ExtractionWorker>());
+builder.Services.AddHostedService<TranslationTimingCleanup>();
 builder.Services.AddScoped<ArchiveRecoveryTelemetryService>();
 builder.Services.AddScoped<MaintenanceWatchdogService>();
 builder.Services.AddScoped<RemoteMaintenanceService>();

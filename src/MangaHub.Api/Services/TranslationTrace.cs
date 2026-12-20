@@ -1,13 +1,12 @@
 using System.Diagnostics;
+using MangaHub.Api.Repositories;
 using MangaHub.Core.Dto;
 
 namespace MangaHub.Api.Services;
 
-// One trace per sequential background job or reader request. Keep only bounded,
-// process-local summaries, never provider messages, account IDs or page data.
+// One summary per background job or reader request. No dialogue, user IDs or images.
 public sealed class TranslationTrace(string path)
 {
-    private static readonly Queue<TranslationTiming> History = new();
     private readonly long started = Stopwatch.GetTimestamp();
     private readonly Dictionary<string,double> stages = [];
     private readonly List<TranslationCall> calls = [];
@@ -49,21 +48,35 @@ public sealed class TranslationTrace(string path)
         }
     }
 
-    internal void Finish(string outcome)
+    internal TranslationTiming Finish(string outcome)
     {
         var total = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
         if (calls.Count != 0) stages["Provider"] = calls.Sum(c => c.Ms);
         stages["Other"] = Math.Max(0, total - stages.Values.Sum());
-        lock (History)
-        {
-            History.Enqueue(new(DateTimeOffset.UtcNow, path, title, chapter, mode, outcome, Pages,
-                ocrCalls, total, new(stages), [..calls]));
-            while (History.Count > 100) History.Dequeue();
-        }
+        return new(DateTimeOffset.UtcNow, path, title, chapter, mode, outcome, Pages,
+            ocrCalls, total, new(stages), [..calls]);
     }
+}
 
-    internal static TranslationTiming[] Recent()
+internal sealed class TranslationTimingCleanup(IServiceScopeFactory scopes, ILogger<TranslationTimingCleanup> log)
+    : BackgroundService
+{
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        lock (History) return History.Reverse().ToArray();
+        using var timer = new PeriodicTimer(TimeSpan.FromHours(1));
+        do
+        {
+            try
+            {
+                using var scope = scopes.CreateScope();
+                var repo = scope.ServiceProvider.GetRequiredService<ExtractionRepository>();
+                if (!repo.Enabled) return;
+                await repo.CleanTimings(stoppingToken);
+            }
+            catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
+            {
+                log.LogWarning(ex, "Translation timing cleanup failed; retrying next hour");
+            }
+        } while (await timer.WaitForNextTickAsync(stoppingToken));
     }
 }

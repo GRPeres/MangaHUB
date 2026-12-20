@@ -151,7 +151,7 @@ public sealed partial class ReaderTranslations(ExtractionRepository repo, MangaH
         if (stale.Count > 0)
             prefetch?.Enqueue(TranslationTask.Refresh(user, chapter, session, stale, start));
         trace.Pages = pages.Count;
-        trace.Finish(pages.Count == 0 ? "Miss" : "Loaded");
+        await repo.SaveTiming(trace.Finish(pages.Count == 0 ? "Miss" : "Loaded"));
         return pages;
     }
 
@@ -164,12 +164,12 @@ public sealed partial class ReaderTranslations(ExtractionRepository repo, MangaH
         try
         {
             var result = await ProcessPage(user, visit, index, ct, generating, live: trace);
-            trace.Finish(result == null ? "Stopped" : "Loaded");
+            await repo.SaveTiming(trace.Finish(result == null ? "Stopped" : "Loaded"));
             return result;
         }
         catch
         {
-            trace.Finish(ct.IsCancellationRequested ? "Cancelled" : "Failed");
+            await repo.SaveTiming(trace.Finish(ct.IsCancellationRequested ? "Cancelled" : "Failed"));
             throw;
         }
     }
@@ -374,6 +374,6 @@ public sealed partial class ReaderTranslations(ExtractionRepository repo, MangaH
         return new(await Policy(ct), (await All<Measurement>("usage", Day + "/", ct)).Length, groups,
             ratings.Where(r => r.Review.ProblemPage != null || !string.IsNullOrWhiteSpace(r.Review.Comment))
                 .Select(r => new TranslationReport(r.Title, r.Number, r.Version, r.Review)).Take(100).ToArray(),
-            TranslationTrace.Recent());
+            await repo.Timings(ct));
     }
 }

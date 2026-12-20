@@ -291,6 +291,19 @@ public sealed class ReaderTranslationIntegrationTests
                 t.Stages.ContainsKey("CBZ hashes") && t.Calls.Length == 0);
             Assert.Contains(dashboard.Timings!, t => t.Path == "Live page" && t.Outcome == "Loaded" &&
                 t.Stages.ContainsKey("CBZ read") && t.Calls.Length == 0 && t.OcrCalls == 0);
+            var sample = dashboard.Timings!.First();
+            await repo.SaveTiming(sample with { Finished = DateTimeOffset.UtcNow.AddDays(-15), Title = "expired" });
+            await repo.SaveTiming(sample with { Finished = DateTimeOffset.UtcNow.AddDays(-13), Title = "retained" });
+            await using (var reopened = new MangaHubDbContext(new DbContextOptionsBuilder<MangaHubDbContext>()
+                .UseNpgsql(connection.ConnectionString).Options))
+            {
+                var history = new ExtractionRepository(reopened, new ConfigurationBuilder().Build());
+                var visible = await history.Timings(default);
+                Assert.Contains(visible, t => t.Title == "retained");
+                Assert.DoesNotContain(visible, t => t.Title == "expired");
+                await history.CleanTimings(default);
+                Assert.Equal(visible.Length, (await history.List<TranslationTiming>("beta-timing", "", default)).Length);
+            }
             var group = Assert.Single(dashboard.Groups);
             Assert.Equal((2, 1, 1, 1, 2, 12L), (group.Started, group.Finished, group.Reviews, group.Generated, group.CacheHits, group.Tokens));
             Assert.Equal(1, dashboard.Used);

@@ -6,7 +6,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace MangaHub.Api.Repositories;
 
-public sealed class ExtractionRepository(MangaHubDbContext db, IConfiguration config)
+public sealed class ExtractionRepository(MangaHubDbContext db, IConfiguration config, ILogger<ExtractionRepository>? logger = null)
 {
     private string Root => config["MangaHub:Extraction:CachePath"] ?? config["MangaHub:MangaDexCachePath"]!;
     public const string Version = "ocr-7";
@@ -19,6 +19,8 @@ public sealed class ExtractionRepository(MangaHubDbContext db, IConfiguration co
         CREATE TABLE IF NOT EXISTS extraction_lab (
             kind text NOT NULL, key text NOT NULL, data text NOT NULL,
             updated timestamptz NOT NULL DEFAULT now(), PRIMARY KEY(kind,key));
+        CREATE INDEX IF NOT EXISTS ix_extraction_translation_timings
+            ON extraction_lab(updated DESC) WHERE kind='beta-timing';
         -- Legacy keys were local-chapter-uuid/version/page-index/page-hash.
         -- Preserve the newest identifiable copy without parsing slashes inside version.
         INSERT INTO extraction_lab(kind,key,data,updated)
@@ -78,6 +80,37 @@ public sealed class ExtractionRepository(MangaHubDbContext db, IConfiguration co
                 AND data::json->>'MangaDexId'={manga} AND data::json->>'SourceId'={chapter}
                 AND data::json->>'Version'={version}
             """, ct);
+
+    public Task CleanTimings(CancellationToken ct) => db.Database.ExecuteSqlRawAsync("""
+        DELETE FROM extraction_lab WHERE kind='beta-timing' AND updated < now() - interval '336 hours'
+        """, ct);
+
+    public async Task SaveTiming(TranslationTiming timing)
+    {
+        // Never turn a diagnostic write failure into a failed translation.
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(1));
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO extraction_lab(kind,key,data,updated)
+                VALUES ('beta-timing',{Guid.NewGuid().ToString()},{JsonSerializer.Serialize(timing)},{timing.Finished})
+                """, timeout.Token);
+        }
+        catch (Exception ex)
+        {
+            logger?.LogWarning(ex, "Could not persist translation timing");
+        }
+    }
+
+    public async Task<TranslationTiming[]> Timings(CancellationToken ct)
+    {
+        var rows = await db.Database.SqlQueryRaw<string>("""
+            SELECT data AS "Value" FROM extraction_lab
+            WHERE kind='beta-timing' AND updated >= now() - interval '336 hours'
+            ORDER BY updated DESC
+            """).ToListAsync(ct);
+        return rows.Select(row => JsonSerializer.Deserialize<TranslationTiming>(row)!).ToArray();
+    }
 
     public Task Clean(CancellationToken ct) => db.Database.ExecuteSqlRawAsync("""
         DELETE FROM extraction_lab WHERE kind IN ('result','run') AND updated < now() - interval '30 days'
