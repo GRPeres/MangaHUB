@@ -23,20 +23,22 @@ public sealed partial class LabTranslator(ExtractionRepository repo, ChatGptProp
     public static bool IncludeImage(string mode, LabRegion[] regions) => mode == "image" ||
         mode == "hybrid" && regions.Any(r => r.Type == "uncertain" || r.Confidence is null or < .8);
 
-    public async Task<TranslationBatch> Translate(TranslationRequest request, CancellationToken ct, bool reader = false, string? context = null)
+    public async Task<TranslationBatch> Translate(TranslationRequest request, CancellationToken ct, bool reader = false, string? context = null,
+        TranslationTrace? trace = null)
     {
-        if (reader) await Slot.WaitAsync(ct);
+        if (reader) { using (trace?.Measure("Lock wait")) await Slot.WaitAsync(ct); }
         else if (!await Slot.WaitAsync(0, ct)) throw new ArgumentException("Another translation is in progress.");
         try
         {
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
             deadline.CancelAfter(TimeSpan.FromSeconds(75));
-            return await Process(request, deadline.Token, reader, context);
+            return await Process(request, deadline.Token, reader, context, trace);
         }
         finally { Slot.Release(); }
     }
 
-    private async Task<TranslationBatch> Process(TranslationRequest request, CancellationToken ct, bool reader, string? context)
+    private async Task<TranslationBatch> Process(TranslationRequest request, CancellationToken ct, bool reader, string? context,
+        TranslationTrace? trace)
     {
         var timer = Stopwatch.StartNew();
         var pages = new List<LabPage>();
@@ -52,7 +54,8 @@ public sealed partial class LabTranslator(ExtractionRepository repo, ChatGptProp
         int images = 0, bytes = 0, chars = 0;
         for (int i = request.Start; i < request.Start + request.Count; i++)
         {
-            var (page, image) = await repo.Read(request.ChapterId, i, ct, reader);
+            var (page, image) = trace == null ? await repo.Read(request.ChapterId, i, ct, reader)
+                : await trace.MeasureAsync("CBZ read", () => repo.Read(request.ChapterId, i, ct, reader));
             if (request.ExpectedPageHash != null && request.ExpectedPageHash != page.Hash)
                 throw new ArgumentException("Benchmark page changed. Review it again before sending.");
             var extraction = (await repo.List<LabResult>("result", ExtractionRepository.ResultKey(page), ct))
@@ -98,7 +101,9 @@ public sealed partial class LabTranslator(ExtractionRepository repo, ChatGptProp
         var model = Model!;
         var batch = await Send([.. pages], expected, model, textOnly, unsupportedImage ? textOnly : content,
             unsupportedImage ? 0 : images, request.AllowTextFallback,
-            (parts, token) => provider.TranslateAsync(model, instructions, parts, token), ct);
+            (parts, token) => trace == null ? provider.TranslateAsync(model, instructions, parts, token)
+                : trace.Request(pages.Count, ReferenceEquals(parts, textOnly) ? 0 : bytes,
+                    () => provider.TranslateAsync(model, instructions, parts, token)), ct);
         return batch with { ElapsedMs = (int)timer.ElapsedMilliseconds, TextFallback = unsupportedImage || batch.TextFallback };
     }
 

@@ -1,0 +1,69 @@
+@using MangaHub.Core.Dto
+@if (Samples.Length == 0)
+{
+    <MudText>No translation timings since the API started.</MudText>
+}
+else
+{
+    var paths = Samples.Select(s => s.Path).Distinct().Order().ToArray();
+    var selected = paths.Contains(path) ? path : paths[0];
+    var rows = Samples.Where(s => s.Path == selected).ToArray();
+    var times = rows.Where(s => s.Outcome is "Completed" or "Loaded").Select(s => s.TotalMs).Order().ToArray();
+    <MudStack Spacing="2">
+        <MudText Typo="Typo.caption">Server time · Last 100 samples across all paths · Resets on API restart</MudText>
+        <MudSelect T="string" Label="Translation path" Dense Value="@selected" ValueChanged="SelectPath" Variant="Variant.Outlined">
+            @foreach (var option in paths)
+            {
+                <MudSelectItem T="string" Value="@option">@option (@Samples.Count(s => s.Path == option))</MudSelectItem>
+            }
+        </MudSelect>
+        @if (times.Length > 0)
+        {
+            <MudText Typo="Typo.body2">@times.Length successful · Median <b>@Duration((times[(times.Length-1)/2]+times[times.Length/2])/2)</b>
+                @if (times.Length >= 20)
+                {
+                    <span> · P95 <b>@Duration(times[(int)Math.Ceiling(.95*times.Length)-1])</b></span>
+                }
+                else
+                {
+                    <span> · Slowest <b>@Duration(times[^1])</b></span>
+                }
+            </MudText>
+        }
+        @foreach (var sample in rows.Take(limit))
+        {
+            <details @key="sample" class="timing">
+                <summary>
+                    <strong>@Duration(sample.TotalMs) · @sample.Title · Ch. @sample.Chapter</strong>
+                    <div>@sample.Finished.ToLocalTime().ToString("g") · @sample.Mode · @sample.Outcome · Pages: @sample.Pages</div>
+                </summary>
+                @foreach (var stage in sample.Stages.OrderByDescending(s => s.Value))
+                {
+                    <div class="stage"><span>@stage.Key</span><span>@Duration(stage.Value)</span></div>
+                    <MudProgressLinear Value="@(100 * stage.Value / Math.Max(1,sample.TotalMs))" Color="Color.Primary" />
+                }
+                <MudText Class="mt-3" Typo="Typo.body2">OCR calls: @sample.OcrCalls · Provider requests: @sample.Calls.Length</MudText>
+                @foreach (var call in sample.Calls)
+                {
+                    <MudText Typo="Typo.body2">
+                        @Duration(call.Ms) · Pages: @call.Pages · Images: @((call.ImageBytes/1024d).ToString("N0")) KiB
+                        · Tokens in: @(call.InputTokens?.ToString("N0") ?? "unknown") · Out: @(call.OutputTokens?.ToString("N0") ?? "unknown")
+                        @if (!call.Received) { <strong> · No response</strong> }
+                    </MudText>
+                }
+            </details>
+        }
+        @if (rows.Length > limit)
+        {
+            <MudButton OnClick="@(() => limit += 10)">Show older timings</MudButton>
+        }
+    </MudStack>
+}
+
+@code {
+    [Parameter] public TranslationTiming[] Samples { get; set; } = [];
+    private string path = "Reading";
+    private int limit = 10;
+    private void SelectPath(string value) { path = value; limit = 10; }
+    private static string Duration(double ms) => ms >= 1000 ? $"{ms/1000:0.00} s" : $"{ms:0.#} ms";
+}

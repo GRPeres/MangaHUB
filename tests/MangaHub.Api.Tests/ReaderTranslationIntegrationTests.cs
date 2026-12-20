@@ -287,6 +287,10 @@ public sealed class ReaderTranslationIntegrationTests
             Assert.False(await service.Finish(b.Id, first, null, default));
             Assert.True(await service.Finish(a.Id, first, new(5, 4, 3, 2, "small", 1), default));
             var dashboard = await service.Dashboard(default);
+            Assert.Contains(dashboard.Timings!, t => t.Path == "Chapter cache" && t.Pages == 1 &&
+                t.Stages.ContainsKey("CBZ hashes") && t.Calls.Length == 0);
+            Assert.Contains(dashboard.Timings!, t => t.Path == "Live page" && t.Outcome == "Loaded" &&
+                t.Stages.ContainsKey("CBZ read") && t.Calls.Length == 0 && t.OcrCalls == 0);
             var group = Assert.Single(dashboard.Groups);
             Assert.Equal((2, 1, 1, 1, 2, 12L), (group.Started, group.Finished, group.Reviews, group.Generated, group.CacheHits, group.Tokens));
             Assert.Equal(1, dashboard.Used);

@@ -147,7 +147,7 @@ public sealed class ExtractionRepository(MangaHubDbContext db, IConfiguration co
             """).ToListAsync(ct)).ToArray();
 
     internal async Task<(Source Source, List<StoredPage> Pages, Dictionary<int, string> Hashes)?> CachedPages(
-        Guid chapter, string version, CancellationToken ct, int start = 0, bool? opening = null)
+        Guid chapter, string version, CancellationToken ct, int start = 0, bool? opening = null, Services.TranslationTrace? trace = null)
     {
         var source = await Sources(chapter).SingleOrDefaultAsync(ct);
         if (source == null || Find(source, reader: true) is not { } file) return null;
@@ -161,6 +161,7 @@ public sealed class ExtractionRepository(MangaHubDbContext db, IConfiguration co
             WHERE {segment} = 0 OR (p.idx BETWEEN {first} AND {first+3}) = ({segment} = 1)
             """).ToListAsync(ct);
         if (rows.Count == 0) return (source, rows, []);
+        using var verification = trace?.Measure("CBZ hashes");
         var hashes = await MangaHub.Infrastructure.Local.CbzArchiveReader.PageHashesAsync(
             file.Path, rows.Select(r => r.Index).ToHashSet(), 16 * 1024 * 1024, ct);
         return (source, rows, hashes);

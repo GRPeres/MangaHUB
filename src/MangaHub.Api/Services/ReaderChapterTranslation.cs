@@ -81,7 +81,7 @@ public sealed partial class ReaderTranslations
         var series = group[0].Series;
         var keys = new Dictionary<int,string>();
         // Only hold the shared quota lock for reservation, never across the chapter request.
-        await EnterPage(true, ct);
+        using (job.Trace?.Measure("Lock wait")) await EnterPage(true, ct);
         try
         {
             if (!await StillEligible(job, visit, group[0], ct)) return false;
@@ -109,13 +109,15 @@ public sealed partial class ReaderTranslations
         {
             if (pass != 0 && !await StillEligible(job, visit, todo[0], ct)) return false;
             var first = todo[0].Input.Page.PageIndex;
-            var context = await Context(series, visit, job.Previous.Where(p => p.Key < first).TakeLast(2), ct);
+            string context;
+            using (job.Trace?.Measure("Context"))
+                context = await Context(series, visit, job.Previous.Where(p => p.Key < first).TakeLast(2), ct);
             var timer = Stopwatch.StartNew();
             LabTranslator.Attempt response;
             try
             {
                 response = await translator.TranslateChapter(todo.Select(p => p.Input).ToArray(), visit.Source, visit.Target,
-                    retryText ? "text" : visit.Mode, context, ct);
+                    retryText ? "text" : visit.Mode, context, ct, job.Trace);
             }
             catch (Exception ex) when (pass == 0 && !ct.IsCancellationRequested &&
                 (ex is JsonException or ArgumentException || (visit.Mode != "text" &&
@@ -132,7 +134,8 @@ public sealed partial class ReaderTranslations
             {
                 var index = item.Input.Page.PageIndex;
                 if (!valid.TryGetValue(index, out var lines)) continue;
-                if (!await CommitPage(job, visit, item, lines, response.TextFallback || retryText, ct)) return false;
+                using (job.Trace?.Measure("Verify and save"))
+                    if (!await CommitPage(job, visit, item, lines, response.TextFallback || retryText, ct)) return false;
                 var cost = tokens is int total ? total / valid.Count + (ordinal++ < total % valid.Count ? 1 : 0) : -1;
                 await Put("usage", keys[index], new Measurement(visit.Version, "ok", cost,
                     (int)(timer.ElapsedMilliseconds / valid.Count), response.TextFallback || retryText), ct);

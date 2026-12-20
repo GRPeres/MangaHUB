@@ -58,7 +58,7 @@ public sealed partial class LabTranslator
     // A chapter request must not hold the interactive translation semaphore.
     // The single prefetch worker serializes these calls.
     internal async Task<Attempt> TranslateChapter(ChapterPage[] pages, string source, string target,
-        string mode, string context, CancellationToken ct)
+        string mode, string context, CancellationToken ct, TranslationTrace? trace = null)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromMinutes(4));
@@ -71,6 +71,7 @@ public sealed partial class LabTranslator
         var bytes = 0;
         foreach (var candidate in ImageCandidates(pages, mode))
         {
+            using var imageTime = trace?.Measure("Image preparation");
             var input = candidate.Page;
             var (page,image) = await repo.Read(input.ChapterId, input.PageIndex, token, reader: true);
             if (page.Hash != input.Hash) throw new InvalidDataException("Chapter changed during translation.");
@@ -96,7 +97,8 @@ public sealed partial class LabTranslator
             Glossary: at most 12 confirmed recurring names, aliases, forms of address or terms, kind name/alias/address/term.
             Copy source and target verbatim from a corresponding OCR and translated line. No guesses. Use [] if none.
             """;
-        var response = await provider.TranslateChapterAsync(Model!, instructions, content, token);
+        Task<ChatGptProposalProvider.Completion> SendRequest() => provider.TranslateChapterAsync(Model!, instructions, content, token);
+        var response = trace == null ? await SendRequest() : await trace.Request(pages.Length, bytes, SendRequest);
         return new(ParseChapter(response.Text, pages), response.InputTokens, response.OutputTokens, mode != "text" && bytes == 0);
     }
 

@@ -123,7 +123,9 @@ public sealed partial class ReaderTranslations(ExtractionRepository repo, MangaH
         var settings = await Settings(user, ct);
         if (!settings.Available || !settings.Enabled || !settings.Targets.Contains(visit.Target)
             || (await Policy(ct)).Mode != visit.Mode) return null;
-        var snapshot = await repo.CachedPages(chapter, visit.Version, ct, start, opening);
+        var trace = new TranslationTrace(opening switch { true => "Opening cache", false => "Remaining cache", _ => "Chapter cache" });
+        trace.Describe(visit.Title, visit.Number, visit.Mode);
+        var snapshot = await repo.CachedPages(chapter, visit.Version, ct, start, opening, trace);
         if (snapshot is not { } cache || cache.Source.Pages != visit.Pages
             || !cache.Source.Language.Equals(visit.Source, StringComparison.OrdinalIgnoreCase)) return null;
         var pages = new Dictionary<int, ReaderTranslation>();
@@ -148,6 +150,8 @@ public sealed partial class ReaderTranslations(ExtractionRepository repo, MangaH
         if (pages.Count > 0) await repo.RecordHits(visit.Key, visit.Version, pages.Keys.ToArray(), ct);
         if (stale.Count > 0)
             prefetch?.Enqueue(TranslationTask.Refresh(user, chapter, session, stale, start));
+        trace.Pages = pages.Count;
+        trace.Finish(pages.Count == 0 ? "Miss" : "Loaded");
         return pages;
     }
 
@@ -156,7 +160,18 @@ public sealed partial class ReaderTranslations(ExtractionRepository repo, MangaH
     {
         var visit = await ActiveVisit(user, session, chapter, ct);
         if (visit == null || index < 0 || index >= visit.Pages) return null;
-        return await ProcessPage(user, visit, index, ct, generating);
+        var trace = new TranslationTrace("Live page");
+        try
+        {
+            var result = await ProcessPage(user, visit, index, ct, generating, live: trace);
+            trace.Finish(result == null ? "Stopped" : "Loaded");
+            return result;
+        }
+        catch
+        {
+            trace.Finish(ct.IsCancellationRequested ? "Cancelled" : "Failed");
+            throw;
+        }
     }
 
     // Yield between background pages; never interrupt a paid request already in flight.
@@ -216,20 +231,27 @@ public sealed partial class ReaderTranslations(ExtractionRepository repo, MangaH
     }
 
     private async Task<ReaderTranslation?> ProcessPage(Guid user, Visit visit, int index, CancellationToken ct,
-        Func<Task>? generating = null, bool upgradeOnly = false, TranslationTask? collect = null)
+        Func<Task>? generating = null, bool upgradeOnly = false, TranslationTask? collect = null, TranslationTrace? live = null)
     {
+        var trace = live ?? collect?.Trace;
+        if (trace != null)
+        {
+            trace.Describe(visit.Title, visit.Number, visit.Mode);
+            trace.Pages++;
+        }
         var chapter = visit.Chapter;
         var background = collect != null;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(85));
         ct = timeout.Token;
-        await EnterPage(background, ct);
+        using (trace?.Measure("Lock wait")) await EnterPage(background, ct);
         try
         {
             var settings = await Settings(user, ct);
             if (!settings.Available || !settings.Enabled || !settings.Targets.Contains(visit.Target)
                 || (background && LanguagePreferences.Contains(LanguagePreferences.Parse(settings.PreferredLanguages), visit.Source))) return null;
-            var (page, image, identity) = await repo.ReadSource(chapter, index, ct, reader: true);
+            var (page, image, identity) = trace == null ? await repo.ReadSource(chapter, index, ct, reader: true)
+                : await trace.MeasureAsync("CBZ read", () => repo.ReadSource(chapter, index, ct, reader: true));
             if (visit.Pages != identity.Pages || !identity.Language.Equals(visit.Source, StringComparison.OrdinalIgnoreCase)) return null;
             var cacheKey = SourceKey(identity.Series, identity.SourceId, identity.Pages) + visit.Version + "/" + index + "/";
             var saver = identity.Quality == "data-saver";
@@ -252,7 +274,9 @@ public sealed partial class ReaderTranslations(ExtractionRepository repo, MangaH
             var result = (await repo.List<LabResult>("result", resultKey, ct)).FirstOrDefault();
             if (result == null || (upgrade && result.Output.DetectorVersion != ExtractionRepository.Version))
             {
-                var output = await ocr.Infer(image.Bytes, visit.Source, "auto", visit.Engine, ct);
+                LabOutput output;
+                using (trace?.Measure("OCR"))
+                    output = await ocr.Infer(image.Bytes, visit.Source, "auto", visit.Engine, ct);
                 if (upgrade && output.DetectorVersion != ExtractionRepository.Version)
                     return upgradeOnly ? null : cached!.Page;
                 result = new(page, visit.Source, "", visit.Engine, ExtractionRepository.Version, output);
@@ -293,7 +317,8 @@ public sealed partial class ReaderTranslations(ExtractionRepository repo, MangaH
                     result.Output.Width, result.Output.Height, result.Output.DetectorVersion, saver, upgrade));
                 return null; // Deferred until the chapter or bounded group is ready.
             }
-            var context = await Context(identity.Series, visit, [], ct);
+            string context;
+            using (trace?.Measure("Context")) context = await Context(identity.Series, visit, [], ct);
             var today = Day + "/";
             var measureKey = today + Guid.NewGuid();
             // The single API owns PageSlot. Reserve before sending, including interrupted attempts.
@@ -301,7 +326,7 @@ public sealed partial class ReaderTranslations(ExtractionRepository repo, MangaH
                 throw new ArgumentException(BudgetExhausted);
             if (generating != null) await generating();
             await Put("usage", measureKey, new Measurement(visit.Version, "failed", -1, 0, false), ct);
-            var batch = await translator.Translate(new(chapter, index, 1, visit.Engine, "auto", visit.Mode, visit.Target, page.Hash), ct, reader: true, context: context);
+            var batch = await translator.Translate(new(chapter, index, 1, visit.Engine, "auto", visit.Mode, visit.Target, page.Hash), ct, reader: true, context: context, trace: trace);
             var lines = batch.Lines.ToDictionary(l => l.Id);
             var bubbles = regions.Where(r => lines[r.Id].SkipReason == null)
                 .Select(r => Bubble(r, lines[r.Id].Translation)).ToArray();
@@ -348,6 +373,7 @@ public sealed partial class ReaderTranslations(ExtractionRepository repo, MangaH
             }).ToArray();
         return new(await Policy(ct), (await All<Measurement>("usage", Day + "/", ct)).Length, groups,
             ratings.Where(r => r.Review.ProblemPage != null || !string.IsNullOrWhiteSpace(r.Review.Comment))
-                .Select(r => new TranslationReport(r.Title, r.Number, r.Version, r.Review)).Take(100).ToArray());
+                .Select(r => new TranslationReport(r.Title, r.Number, r.Version, r.Review)).Take(100).ToArray(),
+            TranslationTrace.Recent());
     }
 }

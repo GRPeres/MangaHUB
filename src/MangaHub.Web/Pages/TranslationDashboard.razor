@@ -38,6 +38,9 @@
     @if (stats != null)
     {
         <MudExpansionPanels Elevation="0" Outlined="true">
+        <MudExpansionPanel Text="Translation performance">
+            <TranslationPerformance Samples="@(stats.Timings ?? [])" />
+        </MudExpansionPanel>
         <MudExpansionPanel Text="Translation activity and reviews">
         @foreach (var g in stats.Groups)
         {

@@ -13,6 +13,8 @@ public sealed record TranslationTask(Guid User, Guid Entry, Guid Chapter, Transl
     internal (string Number, string Target)? Published { get; set; }
     internal Guid? Session { get; init; }
     internal int[]? UpgradePages { get; set; }
+    internal TranslationTrace? Trace { get; set; }
+    internal IDisposable? QueueWait { get; set; }
     internal List<ReaderTranslations.PendingPage> Pending { get; } = [];
     internal SortedDictionary<int,string> Previous { get; } = [];
     internal void Remember(int index, ReaderTranslation translation)
@@ -49,6 +51,7 @@ public sealed class TranslationPrefetchQueue(IServiceScopeFactory scopes, ILogge
         lock (queue)
         {
             if (pending.Count >= 128 || !pending.Add((job.User, job.Chapter, job.Session != null))) return false;
+            job.Trace = new(job.Session != null ? "Refresh" : job.Priority.ToString());
             Schedule(job, 0, sequence++);
             return true;
         }
@@ -57,6 +60,7 @@ public sealed class TranslationPrefetchQueue(IServiceScopeFactory scopes, ILogge
     private void Schedule(TranslationTask job, int index, long order)
     {
         // Finish one chapter before spending the remaining budget on equal-priority titles.
+        job.QueueWait = job.Trace?.Measure("Queue");
         queue.Enqueue((job, index), (job.Priority, order));
         signal.Release();
     }
@@ -69,12 +73,20 @@ public sealed class TranslationPrefetchQueue(IServiceScopeFactory scopes, ILogge
             (TranslationTask job, int index) work;
             (TranslationPriority Priority, long Order) priority;
             lock (queue) queue.TryDequeue(out work, out priority);
+            work.job.QueueWait?.Dispose();
             var again = false;
             try
             {
                 using var scope = scopes.CreateScope();
                 again = await scope.ServiceProvider.GetRequiredService<ReaderTranslations>()
                     .WarmPage(work.job, work.index, stoppingToken);
+                if (!again && work.job.Trace is { } trace)
+                {
+                    if (trace.Pages > 0 || work.index > 0)
+                        trace.Finish(work.job.Published != null || work.job.UpgradePages?.Length == work.index+1
+                            ? "Completed" : "Stopped");
+                    work.job.Trace = null;
+                }
                 if (work.job.Published != null)
                 {
                     try
@@ -93,6 +105,7 @@ public sealed class TranslationPrefetchQueue(IServiceScopeFactory scopes, ILogge
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { return; }
             catch (Exception ex)
             {
+                work.job.Trace?.Finish("Failed");
                 log.LogWarning(ex, "Translation prefetch stopped at chapter {Chapter}, page {Page}", work.job.Chapter, work.index + 1);
             }
             lock (queue)

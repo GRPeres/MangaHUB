@@ -1,0 +1,8 @@
+.timing {
+    border-top: 1px solid var(--mud-palette-divider);
+    padding: .8rem 0;
+    overflow-wrap: anywhere;
+}
+summary { cursor: pointer; }
+summary div { color: var(--mud-palette-text-secondary); font-size: .85rem; }
+.stage { display: flex; justify-content: space-between; margin: .6rem 0 .2rem; font-size: .9rem; }

@@ -11,7 +11,11 @@ public record TranslationReview(int Naturalness, int Readability, int Coherence,
 public record TranslationGroup(string Version, int Started, int Finished, int Abandoned, int Reviews,
     double[] Ratings, int Generated, int CacheHits, int Failures, int Fallbacks, double AverageMs, long Tokens, int UnknownUsage);
 public record TranslationReport(string Title, string Chapter, string Version, TranslationReview Review);
-public record TranslationDashboard(TranslationPolicy Policy, int Used, TranslationGroup[] Groups, TranslationReport[] Reports);
+public record TranslationDashboard(TranslationPolicy Policy, int Used, TranslationGroup[] Groups, TranslationReport[] Reports,
+    TranslationTiming[]? Timings = null);
+public record TranslationCall(int Pages, int ImageBytes, int? InputTokens, int? OutputTokens, double Ms, bool Received);
+public record TranslationTiming(DateTimeOffset Finished, string Path, string Title, string Chapter, string Mode,
+    string Outcome, int Pages, int OcrCalls, double TotalMs, Dictionary<string,double> Stages, TranslationCall[] Calls);
 
 public record LabChapter(Guid Id, string Series, string Title, string Number, string Language,
     string Quality, int Pages, bool Archived, string[] Engines);
